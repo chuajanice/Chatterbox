@@ -295,6 +295,8 @@ async function main() {
     assert.equal(callMessage.call.toId,bob.user.id);
     assert.ok(callMessage.call.endedAt);
     assert.equal(callMessage.call.state,'ended','answered calls keep the ended state');
+    const dmCallLog=await api('/api/calls',{cookie:bob.cookie});
+    assert.ok(dmCallLog.data.calls.some(entry=>entry.callId==='test-call'&&entry.direction==='incoming'),'call history keeps IDs for jumping back to chat');
     assert.equal((await post('/api/messages/delete',alice,{channel:dm,messageId:callMessage.id})).status,400,'call details cannot be unsent');
     const missedSignal={...signal,callId:'missed-call'};
     assert.equal((await post('/api/signal',alice,missedSignal)).status,200);
@@ -304,6 +306,8 @@ async function main() {
     assert.ok(missedMessage,'unanswered call is recorded in the DM chat');
     assert.equal(missedMessage.call.state,'missed');
     assert.equal(missedMessage.call.answeredAt,0);
+    const missedCallLog=await api('/api/calls',{cookie:bob.cookie});
+    assert.ok(missedCallLog.data.calls.some(entry=>entry.callId==='missed-call'&&entry.direction==='incoming'&&!entry.answeredAt),'missed calls are available to the missed filter');
     const cleanupCall=await groupAction('start',charlie,charlieInit.connectionId,{channel,withVideo:false});assert.equal(cleanupCall.status,200);
     assert.equal((await post('/api/auth/logout',charlie,{})).status,200,'logout removes the last group participant');
     assert.equal((await groupAction('join',alice,aliceInit.connectionId,{channel,callId:cleanupCall.data.call.callId})).status,409);

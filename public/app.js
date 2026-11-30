@@ -41,6 +41,7 @@ const ICONS = {
   phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-3 3a14 14 0 0 1-7-7l3-3L7 3Z"/></svg>',
   video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-4v12l-6-4"/></svg>',
   missed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-3 3a14 14 0 0 1-7-7l3-3L7 3Z"/><path d="m15 8 6 6M21 8l-6 6"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v9Z"/><path d="M8 9h8M8 13h5"/></svg>',
 };
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👀', '✅', '🙏'];
@@ -117,6 +118,8 @@ const els = {
   globalSearchClose: document.getElementById('global-search-close'),
   callsDialog: document.getElementById('calls-dialog'),
   callsList: document.getElementById('calls-list'),
+  callsStatus: document.getElementById('calls-status'),
+  callFilters: document.getElementById('call-filters'),
   callsClose: document.getElementById('calls-close'),
   devicesDialog: document.getElementById('devices-dialog'),
   micSelect: document.getElementById('mic-select'),
@@ -263,6 +266,7 @@ let uploads = [];
 let jumpCount = 0;
 let callLog = [];
 let callActivity = {};
+let callHistoryFilter = { missed: false, video: false, group: false };
 let selectedMessageId = null;
 let lastDialogTrigger = null;
 let pendingDeepLink = null;
@@ -653,6 +657,78 @@ function callMessageDetail(message) {
   return `${info.kind === 'group' ? 'Group · ' : ''}${mode} · ${duration}`;
 }
 
+function callPeerFromMessage(message) {
+  const info = message?.call || {};
+  if (info.kind === 'group') return null;
+  const peerId = info.fromId === me.id ? info.toId : info.fromId;
+  if (!peerId) return null;
+  const live = users.find((user) => user.id === peerId);
+  if (live) return live;
+  const conversation = getConversation(message.channel);
+  const knownName = conversation?.type === 'dm' && conversation.peerId === peerId ? conversation.name : '';
+  const incoming = info.fromId !== me.id;
+  return {
+    id: peerId,
+    name: knownName || (incoming ? info.fromName || message.name || 'Unknown device' : 'Unknown device'),
+    online: false,
+  };
+}
+
+function callBack(message) {
+  const info = message?.call || {};
+  if (info.kind === 'group') {
+    const conversation = getConversation(message.channel);
+    if (!conversation) { toast('Open that group to call it again', 'error'); return; }
+    if (conversation.id !== activeId) setActive(conversation.id);
+    startGroupCall(conversation, Boolean(info.withVideo));
+    return;
+  }
+  const peer = callPeerFromMessage(message);
+  if (!peer) { toast('That call is no longer available', 'error'); return; }
+  if (!users.some((user) => user.id === peer.id)) { toast(`${peer.name} is offline`, 'error'); return; }
+  openDm(peer);
+  startCall(Boolean(info.withVideo));
+}
+
+function messageMissedCaller(message) {
+  const info = message?.call || {};
+  if (info.kind === 'group') {
+    const conversation = getConversation(message.channel);
+    if (!conversation) { toast('Open that group to send a message', 'error'); return; }
+    if (conversation.id !== activeId) setActive(conversation.id);
+    els.input.focus();
+    return;
+  }
+  const peer = callPeerFromMessage(message);
+  if (!peer) { toast('That call is no longer available', 'error'); return; }
+  openDm(peer);
+  const incoming = info.fromId !== me.id;
+  els.input.value = incoming ? 'Sorry I missed your call — I’ll call you back.' : 'I tried calling — call me back when you can.';
+  autoResize();
+  els.input.focus();
+  els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+}
+
+function callActionButton(icon, label, handler) {
+  const button = make('button', 'msg-call-action');
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.innerHTML = icon;
+  button.append(make('span', null, label));
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function renderCallMessageActions(message) {
+  const actions = make('div', 'msg-call-actions');
+  actions.append(
+    callActionButton(ICONS.phone, 'Call back', () => callBack(message)),
+    callActionButton(ICONS.chat, 'Message', () => messageMissedCaller(message)),
+  );
+  return actions;
+}
+
 function messagePreview(message) {
   if (!message) return 'No messages yet';
   if (message.deleted) return `${message.name} unsent a message`;
@@ -854,7 +930,7 @@ function buildMessageRow(message, conversation, previous) {
       make('span', 'msg-call-detail', callMessageDetail(message)),
     );
     pad.append(icon, copy, make('span', 'msg-call-time', formatTime(message.time)));
-    body.append(pad);
+    body.append(pad, renderCallMessageActions(message));
     row.append(body);
     return row;
   }
@@ -3651,24 +3727,99 @@ function formatDuration(seconds) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+function isMissedCall(entry) {
+  if (!entry || entry.answeredAt || entry.direction === 'outgoing') return false;
+  return !['declined', 'busy', 'ringing', 'active'].includes(entry.state);
+}
+
 function callStateLabel(entry) {
   if (entry.state === 'declined') return 'Declined';
   if (entry.state === 'busy') return 'Busy';
   if (entry.state === 'ringing') return 'Ringing';
   if (entry.state === 'active') return 'In progress';
+  if (isMissedCall(entry)) return 'Missed';
+  if (entry.state === 'missed') return 'No answer';
   return entry.answeredAt ? `Ended · ${formatDuration(entry.duration)}` : 'No answer';
 }
 
+function filterCallHistory(filters = callHistoryFilter) {
+  const selected = typeof filters === 'string' ? { [filters]: true } : (filters || {});
+  return callLog.filter((entry) => {
+    if (selected.missed && !isMissedCall(entry)) return false;
+    if (selected.video && !entry.withVideo) return false;
+    if (selected.group && entry.kind !== 'group') return false;
+    return true;
+  });
+}
+
+function callMessageFromEntry(entry) {
+  const outgoing = entry.direction === 'outgoing';
+  const peerId = entry.peerId || '';
+  return {
+    channel: entry.channel || dmChannelId(me.id, peerId),
+    name: entry.peerName || 'Unknown device',
+    call: {
+      kind: entry.kind === 'group' ? 'group' : 'direct',
+      fromId: outgoing ? me.id : peerId,
+      toId: outgoing ? peerId : me.id,
+      fromName: outgoing ? me.name : entry.peerName || 'Unknown device',
+      withVideo: Boolean(entry.withVideo),
+      state: entry.state,
+      answeredAt: entry.answeredAt || 0,
+    },
+  };
+}
+
+function jumpToCallMessage(callId) {
+  if (!callId) return;
+  for (const conversation of conversations) {
+    const message = (conversation.history || []).find((entry) => entry.call?.callId === callId);
+    if (!message) continue;
+    closeDialog(els.callsDialog);
+    if (conversation.id !== activeId) setActive(conversation.id);
+    requestAnimationFrame(() => jumpTo(message.id));
+    return;
+  }
+  toast('Call details are no longer in this chat', 'error');
+}
+
+function setCallHistoryFilter(kind) {
+  if (kind === 'all') callHistoryFilter = { missed: false, video: false, group: false };
+  else if (kind in callHistoryFilter) callHistoryFilter[kind] = !callHistoryFilter[kind];
+  else return;
+  renderCallHistory();
+}
+
 function renderCallHistory() {
+  const visible = filterCallHistory();
+  const anyFilter = Object.values(callHistoryFilter).some(Boolean);
+  const missedCount = callLog.filter(isMissedCall).length;
+  const summary = [];
+  if (missedCount) summary.push(`${missedCount} missed`);
+  if (visible.length !== callLog.length) summary.push(`${visible.length} of ${callLog.length} shown`);
+  els.callsStatus.textContent = `Recent audio and video calls on this device.${summary.length ? ` ${summary.join(' · ')}.` : ''}`;
+
+  for (const button of els.callFilters.querySelectorAll('[data-call-filter]')) {
+    const active = button.dataset.callFilter === 'all' ? !anyFilter : Boolean(callHistoryFilter[button.dataset.callFilter]);
+    button.classList.toggle('selected', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+
   els.callsList.replaceChildren();
-  if (callLog.length === 0) {
-    els.callsList.append(make('li', 'info-empty', 'No calls yet. Open a private or group chat to start a voice or video call.'));
+  if (visible.length === 0) {
+    const label = !callLog.length
+      ? 'No calls yet. Open a private or group chat to start a voice or video call.'
+      : 'No calls match these filters.';
+    els.callsList.append(make('li', 'info-empty', label));
     return;
   }
 
-  for (const entry of callLog) {
+  for (const entry of visible) {
     const li = make('li', 'info-item call-item');
-    const main = make('div', 'info-main');
+    const main = make('button', 'info-main');
+    main.type = 'button';
+    main.title = 'Show this call in chat';
+    main.addEventListener('click', () => jumpToCallMessage(entry.callId));
     const title = make('span', 'result-title');
     const icon = entry.direction === 'outgoing' ? '↗' : '↙';
     title.append(
@@ -3679,7 +3830,26 @@ function renderCallHistory() {
       title,
       make('span', 'result-name', `${entry.kind === 'group' ? 'Group ' : ''}${entry.withVideo ? 'Video' : 'Audio'} · ${callStateLabel(entry)}`),
     );
-    li.append(main);
+
+    const synthetic = callMessageFromEntry(entry);
+    const callButton = make('button', 'info-action', 'Call');
+    callButton.type = 'button';
+    callButton.title = `Call ${entry.peerName || 'that device'} back`;
+    callButton.setAttribute('aria-label', callButton.title);
+    callButton.addEventListener('click', () => {
+      closeDialog(els.callsDialog);
+      callBack(synthetic);
+    });
+    const messageButton = make('button', 'info-action', 'Message');
+    messageButton.type = 'button';
+    messageButton.title = `Message ${entry.peerName || 'that device'}`;
+    messageButton.setAttribute('aria-label', messageButton.title);
+    messageButton.addEventListener('click', () => {
+      closeDialog(els.callsDialog);
+      messageMissedCaller(synthetic);
+    });
+
+    li.append(main, callButton, messageButton);
     els.callsList.append(li);
   }
 }
@@ -4381,6 +4551,11 @@ els.globalSearchInput.addEventListener('keydown', (event) => {
 els.globalSearchClose.addEventListener('click', () => closeDialog(els.searchDialog));
 els.searchDialog.addEventListener('click', (event) => {
   if (event.target === els.searchDialog) closeDialog(els.searchDialog);
+});
+
+els.callFilters.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-call-filter]');
+  if (button) setCallHistoryFilter(button.dataset.callFilter);
 });
 
 els.callsClose.addEventListener('click', () => closeDialog(els.callsDialog));

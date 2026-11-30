@@ -313,7 +313,13 @@
     <div id="calls-dialog" class="overlay" hidden>
       <div class="card card-wide" role="dialog" aria-modal="true" aria-labelledby="calls-title">
         <h1 id="calls-title">Call history</h1>
-        <p>Recent audio and video calls on this device.</p>
+        <p id="calls-status">Recent audio and video calls on this device.</p>
+        <div class="call-filters" id="call-filters" role="group" aria-label="Filter call history">
+          <button type="button" class="call-filter selected" data-call-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="call-filter" data-call-filter="missed" aria-pressed="false">Missed</button>
+          <button type="button" class="call-filter" data-call-filter="video" aria-pressed="false">Video</button>
+          <button type="button" class="call-filter" data-call-filter="group" aria-pressed="false">Groups</button>
+        </div>
         <ul class="info-list" id="calls-list"></ul>
         <div class="card-actions">
           <button type="button" id="calls-close" class="secondary">Close</button>
