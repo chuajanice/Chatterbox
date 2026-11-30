@@ -70,6 +70,8 @@ const groupCalls = new GroupCalls({
   },
   broadcast: (channel, data) => deliverToChannel(parseChannel(channel), 'group-call', data),
   historyChanged: (ids) => { for (const id of ids) writeToUser(id, 'calls', { calls: callsFor(id) }); },
+  publishCallMessage: (call) => publishCallMessage(call),
+  activityChanged: () => broadcastCallActivity(),
 });
 let nextConnectionId = 1;
 
@@ -693,6 +695,7 @@ function handleEvents(req, res) {
     friends: friendsFor(userId),
     mentions: mentionsFor(userId),
     calls: callsFor(userId),
+    callActivity: callActivityFor(userId),
     config: {
       maxFileMB: MAX_FILE_MB,
       maxText: MAX_TEXT,
@@ -713,6 +716,7 @@ function handleEvents(req, res) {
     groupCalls.disconnect(connectionId);
     clearTypingForUser(userId);
     broadcast('presence', { users: onlineUsers() });
+    broadcastCallActivity();
     refreshAllFriends();
     refreshAllConversations();
   });
@@ -853,6 +857,7 @@ async function handleEdit(req, res) {
   if (!message) return send(res, 404, { error: 'Message not found' });
   if (message.userId !== userId) return send(res, 403, { error: 'You can only edit your own messages' });
   if (message.kind === 'file') return send(res, 400, { error: 'Attachments cannot be edited' });
+  if (message.kind === 'call') return send(res, 400, { error: 'Call details cannot be edited' });
 
   message.text = text;
   message.editedAt = Date.now();
@@ -879,6 +884,7 @@ async function handleDelete(req, res) {
 
   const message = history[index];
   if (message.userId !== userId) return send(res, 403, { error: 'You can only delete your own messages' });
+  if (message.kind === 'call') return send(res, 400, { error: 'Call details cannot be unsent' });
   if (message.deleted) return send(res, 200, { ok: true });
 
   if (message.kind === 'file' && message.file?.id) deleteFileRecord(message.file.id);
@@ -995,6 +1001,7 @@ async function handleLeaveGroup(req, res) {
     channel: `group:${group.id}`,
     members: remaining.map((id) => ({ id, name: userName(id) })),
   });
+  broadcastCallActivity();
 }
 
 async function handleCreateRoom(req, res) {
@@ -1135,6 +1142,7 @@ function handleExport(req, res) {
     userId: message.userId,
     text: message.text,
     kind: message.kind || 'text',
+    call: message.call || null,
     file: message.file || null,
     replyTo: message.replyTo || null,
     mentions: message.mentions || [],
@@ -1310,6 +1318,109 @@ function refreshCallsFor(record) {
   }
 }
 
+function formatCallSummaryDuration(seconds) {
+  const total = Math.max(0, Number(seconds) || 0);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function publishCallMessage(call) {
+  if (!call?.fromId || !call.channel) return null;
+  const mode = call.withVideo ? 'Video call' : 'Voice call';
+  let text;
+  if (call.kind === 'group') {
+    text = `${mode} ${call.answeredAt ? 'ended' : 'ended with no answer'}`;
+  } else if (call.state === 'declined') {
+    text = `${mode} declined`;
+  } else if (call.state === 'busy') {
+    text = `${mode} · busy`;
+  } else if (!call.answeredAt) {
+    text = `${mode} · no answer`;
+  } else {
+    text = `${mode} · ${formatCallSummaryDuration(call.duration)}`;
+  }
+  const info = parseChannel(call.channel);
+  if (!info || !canAccess(info, call.fromId)) return null;
+  const message = {
+    id: messageId(),
+    userId: call.fromId,
+    name: call.fromName || userName(call.fromId),
+    text,
+    kind: 'call',
+    call: {
+      callId: call.callId,
+      kind: call.kind || 'direct',
+      fromId: call.fromId,
+      toId: call.toId || null,
+      withVideo: Boolean(call.withVideo),
+      state: call.state || (call.answeredAt ? 'ended' : 'missed'),
+      createdAt: call.createdAt || 0,
+      answeredAt: call.answeredAt || 0,
+      endedAt: call.endedAt || Date.now(),
+      duration: call.duration || 0,
+    },
+    time: call.endedAt || Date.now(),
+    readBy: [],
+  };
+  return publishMessage(info, message);
+}
+
+function directCallActivityFor(userId) {
+  for (const record of callSessions.values()) {
+    if (record.endedAt || (record.fromId !== userId && record.toId !== userId)) continue;
+    return {
+      status: record.state === 'active' ? 'active' : 'ringing',
+      kind: 'direct',
+      withVideo: Boolean(record.withVideo),
+      since: record.answeredAt || record.createdAt,
+    };
+  }
+  return null;
+}
+
+function groupCallActivityFor(userId) {
+  for (const call of groupCalls.active.values()) {
+    const participant = call.participants.get(userId);
+    if (!participant) continue;
+    return {
+      status: 'active',
+      kind: 'group',
+      withVideo: Boolean(call.withVideo),
+      since: participant.joinedAt,
+      channel: call.channel,
+    };
+  }
+  return null;
+}
+
+function callActivityFor(viewerId) {
+  const result = {};
+  if (!viewerId) return result;
+  const candidates = new Set();
+  for (const group of groups.values()) {
+    if (!group.members.has(viewerId)) continue;
+    for (const id of group.members) if (id !== viewerId) candidates.add(id);
+  }
+  for (const record of callSessions.values()) {
+    if (record.endedAt) continue;
+    if (record.fromId === viewerId) candidates.add(record.toId);
+    else if (record.toId === viewerId) candidates.add(record.fromId);
+  }
+  for (const id of candidates) {
+    const activity = groupCallActivityFor(id) || directCallActivityFor(id);
+    if (activity) result[id] = activity;
+  }
+  return result;
+}
+
+function broadcastCallActivity() {
+  const seen = new Set();
+  for (const client of clients.values()) {
+    if (!liveClient(client) || seen.has(client.userId)) continue;
+    seen.add(client.userId);
+    writeToUser(client.userId, 'call-activity', { users: callActivityFor(client.userId) });
+  }
+}
+
 function finishCallRecord(callId, type) {
   const record = callSessions.get(callId);
   if (!record || record.endedAt) return null;
@@ -1319,6 +1430,13 @@ function finishCallRecord(callId, type) {
   rememberCallFor(record.fromId, record.callId);
   rememberCallFor(record.toId, record.callId);
   refreshCallsFor(record);
+  publishCallMessage({
+    ...record,
+    kind: 'direct',
+    channel: dmChannelId(record.fromId, record.toId),
+    state: record.state === 'ended' && !record.answeredAt ? 'missed' : record.state,
+  });
+  broadcastCallActivity();
   return record;
 }
 
@@ -1342,6 +1460,7 @@ function trackCallSignal(type, { fromId, fromName, toId, callId, data }) {
       duration: 0,
     };
     callSessions.set(callId, record);
+    broadcastCallActivity();
     return;
   }
 
@@ -1350,6 +1469,7 @@ function trackCallSignal(type, { fromId, fromName, toId, callId, data }) {
     if (existing.state !== 'ringing') return;
     existing.state = 'active';
     existing.answeredAt = Date.now();
+    broadcastCallActivity();
     return;
   }
 
@@ -1477,6 +1597,7 @@ function handleLogout(req, res) {
       finishCallRecord(record.callId,'hangup');
     }
   }
+  broadcastCallActivity();
   invalidateSession(req.auth.sessionId);
   for (const client of clients.values()) {
     if (client.sessionId === req.auth.sessionId) client.res.end();

@@ -181,12 +181,52 @@ async function main() {
     assert.equal((await fetch(base+'/events')).status,401);
     const streamAbort=new AbortController();
     const events=await fetch(base+'/events',{headers:{Cookie:bob.cookie},signal:streamAbort.signal});assert.equal(events.status,200);const reader=events.body.getReader();
+    const attachEventBuffer=streamReader=>{
+      if(streamReader.sseBuffer)return;
+      streamReader.sseBuffer='';
+      const originalRead=streamReader.read.bind(streamReader);
+      const decoder=new TextDecoder();
+      streamReader.read=async()=>{
+        const chunk=await originalRead();
+        if(chunk?.value)streamReader.sseBuffer+=decoder.decode(chunk.value,{stream:true});
+        return chunk;
+      };
+    };
+    const waitForEvent=async(streamReader,name,timeout=3000)=>{
+      attachEventBuffer(streamReader);
+      const marker=`event: ${name}\n`;
+      const deadline=Date.now()+timeout;
+      while(Date.now()<deadline){
+        const index=streamReader.sseBuffer.indexOf(marker);
+        if(index>=0){
+          const start=index+marker.length;
+          const end=streamReader.sseBuffer.indexOf('\n\n',start);
+          if(end>=0){
+            const line=streamReader.sseBuffer.slice(start,end);
+            streamReader.sseBuffer=streamReader.sseBuffer.slice(end+2);
+            const dataLine=line.split('\n').find(part=>part.startsWith('data: '));
+            return dataLine?JSON.parse(dataLine.slice(6)):{};
+          }
+        }
+        const chunk=await streamReader.read();
+        if(chunk.done)throw new Error(`SSE ended before ${name}`);
+      }
+      throw new Error(`Timed out waiting for ${name}`);
+    };
+    const waitForCallActivity=async(streamReader,check)=>{
+      for(let i=0;i<40;i++){
+        const event=await waitForEvent(streamReader,'call-activity');
+        if(check(event.users||{}))return event;
+      }
+      throw new Error('Expected call activity was not received');
+    };
     const readInit=async streamReader=>{
       const decoder=new TextDecoder();let text='';
       for(;;){const chunk=await streamReader.read();if(chunk.done)throw new Error('SSE ended before init');text+=decoder.decode(chunk.value,{stream:true});const match=text.match(/event: init\ndata: ([^\n]+)\n\n/);if(match)return JSON.parse(match[1]);}
     };
+    attachEventBuffer(reader);
     const bobInit=await readInit(reader);
-    const aliceAbort=new AbortController(); const aliceStream=await fetch(base+'/events',{headers:{Cookie:alice.cookie},signal:aliceAbort.signal}); const aliceReader=aliceStream.body.getReader(); const aliceInit=await readInit(aliceReader);
+    const aliceAbort=new AbortController(); const aliceStream=await fetch(base+'/events',{headers:{Cookie:alice.cookie},signal:aliceAbort.signal}); const aliceReader=aliceStream.body.getReader(); attachEventBuffer(aliceReader); const aliceInit=await readInit(aliceReader);
     const groupAction=(action,identity,connectionId,body)=>post('/api/group-calls/'+action,identity,{channel:groupId,connectionId,...body});
     assert.equal((await api('/api/group-calls/start',{method:'POST',body:{channel:groupId,connectionId:aliceInit.connectionId,withVideo:false}})).status,401);
     assert.equal((await api('/api/group-calls/start',{method:'POST',cookie:alice.cookie,body:{channel:groupId,connectionId:aliceInit.connectionId,withVideo:false}})).status,403);
@@ -201,9 +241,13 @@ async function main() {
     assert.equal((await groupAction('join',alice,aliceInit.connectionId,{callId:voiceId})).status,409,'ended calls cannot be rejoined');
     const conference=await post('/api/groups',alice,{nameValue:'Video team',members:[bob.user.id,charlie.user.id]});assert.equal(conference.status,200);
     const channel=conference.data.group.channel;
-    const charlieAbort=new AbortController();const charlieStream=await fetch(base+'/events',{headers:{Cookie:charlie.cookie},signal:charlieAbort.signal});const charlieReader=charlieStream.body.getReader();const charlieInit=await readInit(charlieReader);
+    const charlieAbort=new AbortController();const charlieStream=await fetch(base+'/events',{headers:{Cookie:charlie.cookie},signal:charlieAbort.signal});const charlieReader=charlieStream.body.getReader();attachEventBuffer(charlieReader);const charlieInit=await readInit(charlieReader);
     const video=await groupAction('start',alice,aliceInit.connectionId,{channel,withVideo:true});assert.equal(video.status,200);
     const groupCallId=video.data.call.callId;
+    const groupActivity=await waitForEvent(charlieReader,'call-activity');
+    assert.equal(groupActivity.users[alice.user.id]?.kind,'group','group members see who is in a call');
+    assert.equal(groupActivity.users[alice.user.id]?.status,'active');
+    assert.equal(groupActivity.users[alice.user.id]?.withVideo,true);
     assert.equal((await groupAction('join',bob,bobInit.connectionId,{channel,callId:groupCallId})).status,200);
     assert.equal((await groupAction('join',charlie,charlieInit.connectionId,{channel,callId:groupCallId})).data.call.participants.length,3);
     const conferenceUsers=[{...alice,connectionId:aliceInit.connectionId},{...bob,connectionId:bobInit.connectionId},{...charlie,connectionId:charlieInit.connectionId}].sort((a,b)=>a.user.id<b.user.id?-1:1);
@@ -219,16 +263,47 @@ async function main() {
     assert.equal((await post('/api/groups/leave',bob,{id:alice.user.id,channel})).status,200,'leaving uses the authenticated member, ignoring a spoofed ID');
     assert.equal((await groupAction('join',alice,aliceInit.connectionId,{channel,callId:groupCallId})).status,409,'leaving the group also ends its last active call participant');
     assert.equal((await post('/api/messages',alice,{channel,text:'Still a member'})).status,200,'spoofed ID did not remove Alice');
+    const groupExport=await api('/api/export?channel='+encodeURIComponent(channel),{cookie:alice.cookie});
+    const groupCallMessage=groupExport.data.messages.find(message=>message.kind==='call'&&message.call?.callId===groupCallId);
+    assert.ok(groupCallMessage,'ended group call is recorded in the group chat');
+    assert.equal(groupCallMessage.call.kind,'group');
+    assert.ok(groupCallMessage.call.endedAt,'group call message includes the end time');
     const history=await api('/api/calls',{cookie:alice.cookie});assert.ok(history.data.calls.some(entry=>entry.kind==='group'&&entry.callId===groupCallId&&entry.endedAt));
     console.log('PASS: authenticated group voice/video endpoints, CSRF, three-person signaling, private membership, late joining, leaving, logout cleanup and group history');
     const signal={toId:bob.user.id,callId:'test-call',type:'offer',data:{type:'offer',sdp:'v=0\r\nm=audio'}};
     assert.equal((await post('/api/signal',alice,signal)).status,200);
+    const ringingActivity=await waitForCallActivity(reader,users=>users[alice.user.id]?.status==='ringing');
+    assert.equal(ringingActivity.users[alice.user.id].kind,'direct','direct call activity reaches group members');
     assert.equal((await post('/api/signal',charlie,{...signal,type:'hangup'})).status,403);
     assert.equal((await post('/api/signal',alice,{...signal,type:'answer',data:{type:'answer',sdp:'v=0'}})).status,403);
     assert.equal((await post('/api/signal',alice,{...signal,type:'ice',data:{candidate:'candidate:test'}})).status,200);
     assert.equal((await post('/api/signal',bob,{toId:alice.user.id,callId:'test-call',type:'answer',data:{type:'answer',sdp:'v=0'}})).status,200);
+    const activeActivity=await waitForCallActivity(reader,users=>users[alice.user.id]?.status==='active');
+    assert.equal(activeActivity.users[alice.user.id].withVideo,false);
     assert.equal((await post('/api/signal',alice,signal)).status,200,'caller ICE renegotiation');
     assert.equal((await post('/api/signal',alice,{...signal,type:'hangup'})).status,200);
+    const verifyAbort=new AbortController();
+    const verifyStream=await fetch(base+'/events',{headers:{Cookie:bob.cookie},signal:verifyAbort.signal});
+    const verifyReader=verifyStream.body.getReader();
+    const verifyInit=await readInit(verifyReader);
+    assert.equal(verifyInit.callActivity[alice.user.id],undefined,'ended calls clear the in-call indicator');
+    verifyAbort.abort();await verifyReader.cancel().catch(()=>{});
+    const dmExport=await api('/api/export?channel='+encodeURIComponent(dm),{cookie:bob.cookie});
+    const callMessage=dmExport.data.messages.find(message=>message.kind==='call'&&message.call?.callId==='test-call');
+    assert.ok(callMessage,'ended direct call is recorded in the DM chat');
+    assert.equal(callMessage.call.fromId,alice.user.id);
+    assert.equal(callMessage.call.toId,bob.user.id);
+    assert.ok(callMessage.call.endedAt);
+    assert.equal(callMessage.call.state,'ended','answered calls keep the ended state');
+    assert.equal((await post('/api/messages/delete',alice,{channel:dm,messageId:callMessage.id})).status,400,'call details cannot be unsent');
+    const missedSignal={...signal,callId:'missed-call'};
+    assert.equal((await post('/api/signal',alice,missedSignal)).status,200);
+    assert.equal((await post('/api/signal',alice,{...missedSignal,type:'hangup'})).status,200);
+    const missedExport=await api('/api/export?channel='+encodeURIComponent(dm),{cookie:bob.cookie});
+    const missedMessage=missedExport.data.messages.find(message=>message.kind==='call'&&message.call?.callId==='missed-call');
+    assert.ok(missedMessage,'unanswered call is recorded in the DM chat');
+    assert.equal(missedMessage.call.state,'missed');
+    assert.equal(missedMessage.call.answeredAt,0);
     const cleanupCall=await groupAction('start',charlie,charlieInit.connectionId,{channel,withVideo:false});assert.equal(cleanupCall.status,200);
     assert.equal((await post('/api/auth/logout',charlie,{})).status,200,'logout removes the last group participant');
     assert.equal((await groupAction('join',alice,aliceInit.connectionId,{channel,callId:cleanupCall.data.call.callId})).status,409);

@@ -38,6 +38,9 @@ const ICONS = {
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4 6 6M14 3l7 7-4 1-2 5-2 2-7-7 2-2 5-2 1-4Z"/><path d="m10 14-6 6"/></svg>',
   unsent: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/><path d="m10 11 4 4M14 11l-4 4"/></svg>',
   close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-3 3a14 14 0 0 1-7-7l3-3L7 3Z"/></svg>',
+  video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-4v12l-6-4"/></svg>',
+  missed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-3 3a14 14 0 0 1-7-7l3-3L7 3Z"/><path d="m15 8 6 6M21 8l-6 6"/></svg>',
 };
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👀', '✅', '🙏'];
@@ -259,6 +262,7 @@ let uploadInProgress = false;
 let uploads = [];
 let jumpCount = 0;
 let callLog = [];
+let callActivity = {};
 let selectedMessageId = null;
 let lastDialogTrigger = null;
 let pendingDeepLink = null;
@@ -558,16 +562,26 @@ function formatProfile(user) {
   return [fullName, creds].filter(Boolean).join(' | ');
 }
 
+function callActivityLabel(activity) {
+  if (!activity) return '';
+  if (activity.status === 'ringing') return activity.kind === 'direct' ? 'Calling…' : 'In a call';
+  return activity.withVideo ? 'In a video call' : 'In a call';
+}
+
 function baseSubtitle(conversation) {
   if (!conversation) return 'No messages yet';
   if (conversation.type === 'dm') {
     const peer = users.find((user) => user.id === conversation.peerId) || {};
-    const status = peer.id ? 'Online now' : 'Offline';
+    const activity = callActivity[conversation.peerId];
+    const status = activity ? callActivityLabel(activity) : peer.id ? 'Online now' : 'Offline';
     const details = formatProfile({ fullName: peer.fullName || conversation.peerFullName, credentials: peer.credentials || conversation.peerCredentials });
     return details ? status + ' | ' + details : status;
   }
   if (conversation.type === 'group') {
-    return (conversation.members?.length || 0) + ' member' + (conversation.members?.length === 1 ? '' : 's');
+    const count = conversation.members?.length || 0;
+    const inCall = (conversation.members || []).filter((member) => callActivity[member.id]).length;
+    const base = count + ' member' + (count === 1 ? '' : 's');
+    return inCall ? `${base} · ${inCall} in a call` : base;
   }
   const online = users.length;
   const scope = conversation.type === 'room' ? 'public room' : 'room';
@@ -618,9 +632,31 @@ function updateHeader(conversation) {
 
 /* ---------- Message rendering ---------- */
 
+function callMessageTitle(message) {
+  const info = message.call || {};
+  const mode = info.withVideo ? 'video' : 'voice';
+  const Mode = info.withVideo ? 'Video' : 'Voice';
+  const mine = info.fromId === me.id;
+  if (info.kind === 'group') {
+    return info.answeredAt ? `Group ${mode} call ended` : `Group ${mode} call had no answer`;
+  }
+  if (info.state === 'declined') return mine ? `${Mode} call declined` : `Declined ${mode} call`;
+  if (info.state === 'busy') return `${Mode} call · busy`;
+  if (!info.answeredAt) return mine ? `Outgoing ${mode} call · no answer` : `Missed ${mode} call`;
+  return `${mine ? 'Outgoing' : 'Incoming'} ${mode} call ended`;
+}
+
+function callMessageDetail(message) {
+  const info = message.call || {};
+  const mode = info.withVideo ? 'Video' : 'Voice';
+  const duration = info.answeredAt ? formatDuration(info.duration) : 'No answer';
+  return `${info.kind === 'group' ? 'Group · ' : ''}${mode} · ${duration}`;
+}
+
 function messagePreview(message) {
   if (!message) return 'No messages yet';
   if (message.deleted) return `${message.name} unsent a message`;
+  if (message.kind === 'call') return message.text || 'Call';
   if (message.kind === 'file') {
     const name = message.file?.name || 'Attachment';
     const caption = (message.text || '').trim();
@@ -803,6 +839,24 @@ function buildMessageRow(message, conversation, previous) {
     const time = make('span', 'msg-time', formatTime(message.time));
     head.append(name, time);
     body.append(head);
+  }
+
+  if (message.kind === 'call') {
+    row.classList.add('is-call');
+    const info = message.call || {};
+    const missed = info.state === 'missed' && info.fromId !== me.id;
+    const pad = make('div', `msg-call${missed ? ' missed' : ''}`);
+    const icon = make('span', 'msg-call-icon');
+    icon.innerHTML = missed ? ICONS.missed : info.withVideo ? ICONS.video : ICONS.phone;
+    const copy = make('div', 'msg-call-copy');
+    copy.append(
+      make('span', 'msg-call-title', callMessageTitle(message)),
+      make('span', 'msg-call-detail', callMessageDetail(message)),
+    );
+    pad.append(icon, copy, make('span', 'msg-call-time', formatTime(message.time)));
+    body.append(pad);
+    row.append(body);
+    return row;
   }
 
   if (message.deleted) {
@@ -1166,15 +1220,16 @@ function conversationMembers(conversation) {
         fullName: live?.fullName || '',
         credentials: live?.credentials || '',
         online: Boolean(live) || member.id === me.id,
+        call: callActivity[member.id] || null,
       };
     });
     if (!members.some((member) => member.id === me.id)) {
-      members.push({ id: me.id, name: me.name, fullName: me.fullName, credentials: '', online: true });
+      members.push({ id: me.id, name: me.name, fullName: me.fullName, credentials: '', online: true, call: callActivity[me.id] || null });
     }
     return members.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }
 
-  return users.map((user) => ({ ...user, online: true }));
+  return users.map((user) => ({ ...user, online: true, call: callActivity[user.id] || null }));
 }
 
 function isFriend(userId) {
@@ -1280,9 +1335,12 @@ function renderUsers() {
     const metaText = formatProfile(user);
     if (metaText) info.append(make('span', 'user-meta', metaText));
     if (!user.online) info.append(make('span', 'user-meta', 'Offline'));
+    const activityLabel = callActivityLabel(user.call);
+    if (activityLabel) info.append(make('span', 'user-meta call-activity', activityLabel));
 
     const dot = make('span', 'presence-dot');
-    dot.title = user.online ? 'Online' : 'Offline';
+    if (activityLabel) dot.classList.add('in-call');
+    dot.title = activityLabel || (user.online ? 'Online' : 'Offline');
 
     li.append(avatar, info, dot);
 
@@ -1660,7 +1718,7 @@ function openNotificationTarget(conversation, message) {
 
 function showNotification(conversation, message) {
   if (!settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
-  const body = message.kind === 'file' ? `Sent a file: ${message.file?.name || ''}` : message.text || '';
+  const body = message.kind === 'file' ? `Sent a file: ${message.file?.name || ''}` : message.kind === 'call' ? callMessageTitle(message) : message.text || '';
   const title = `${message.name} · ${conversation.name}`;
   const options = {
     body: body.slice(0, 160),
@@ -1773,7 +1831,7 @@ function handleIncomingMessage(message) {
   if (isNew && message.userId !== me.id) {
     const away = document.hidden || conversation.id !== activeId;
     const mentioned = Array.isArray(message.mentions) && message.mentions.includes(me.id);
-    const preview = message.kind === 'file' ? message.file?.name || 'Attachment' : message.text || '';
+    const preview = message.kind === 'file' ? message.file?.name || 'Attachment' : message.kind === 'call' ? callMessageTitle(message) : message.text || '';
     announce(`${message.name} in ${conversation.name}: ${preview}`);
     if (away || mentioned) {
       beep(mentioned ? 980 : 860, 0.16, 0.06);
@@ -1891,7 +1949,7 @@ function armRingTimeout() {
   const role = call.role;
   call.ringTimeout = setTimeout(() => {
     if (!call || call.callId !== callId || call.state === 'active') return;
-    endCall(role === 'callee' ? 'Missed call' : 'No answer', role === 'callee' ? 'decline' : 'hangup');
+    endCall(role === 'callee' ? 'Missed call' : 'No answer', 'hangup');
     toast(role === 'callee' ? 'Missed call' : 'No answer');
   }, RING_TIMEOUT);
 }
@@ -2767,6 +2825,7 @@ function connect() {
     users = data.users || [];
     friends = data.friends || [];
     callLog = data.calls || [];
+    callActivity = data.callActivity || {};
     renderUsers();
     renderFriends();
     applyConversations(data.conversations);
@@ -2863,6 +2922,15 @@ function connect() {
     try {
       callLog = JSON.parse(event.data).calls || [];
       if (!els.callsDialog.hidden) renderCallHistory();
+    } catch {
+      // Ignore malformed payloads.
+    }
+  });
+
+  source.addEventListener('call-activity', (event) => {
+    try {
+      callActivity = JSON.parse(event.data).users || {};
+      renderUsers();
     } catch {
       // Ignore malformed payloads.
     }

@@ -39,6 +39,7 @@ export class GroupCalls {
 
   publish(call, reason) {
     this.hooks.broadcast(call.channel, { ...this.summary(call), reason, ended: call.participants.size === 0 });
+    this.hooks.activityChanged?.();
   }
 
   recordJoin(call, participant) {
@@ -165,7 +166,28 @@ export class GroupCalls {
       entry.endedAt = this.now();
     }
     call.participants.delete(userId);
-    if (!call.participants.size) this.active.delete(call.channel);
+    if (!call.participants.size) {
+      const endedAt = this.now();
+      const durations = [];
+      for (const entries of this.history.values()) {
+        const record = entries.find((item) => item.callId === call.callId);
+        if (record) durations.push(record.duration || 0);
+      }
+      this.active.delete(call.channel);
+      this.hooks.publishCallMessage?.({
+        callId: call.callId,
+        kind: 'group',
+        channel: call.channel,
+        fromId: call.fromId,
+        fromName: call.fromName,
+        withVideo: call.withVideo,
+        state: call.answeredAt ? 'ended' : 'missed',
+        createdAt: call.createdAt,
+        answeredAt: call.answeredAt,
+        endedAt,
+        duration: Math.max(0, ...durations),
+      });
+    }
     this.publish(call, 'left');
     this.hooks.historyChanged([userId]);
   }

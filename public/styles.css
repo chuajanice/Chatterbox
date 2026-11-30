@@ -591,6 +591,17 @@ svg {
   box-shadow: none;
 }
 
+.users .presence-dot.in-call,
+.presence-dot.in-call {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px rgba(255, 207, 112, 0.2);
+}
+
+.users .call-activity {
+  color: var(--warning);
+  font-weight: 600;
+}
+
 .users .you {
   flex: 0 0 auto;
   padding-left: 4px;
@@ -1286,6 +1297,90 @@ svg {
   font-size: 10.5px;
   font-style: normal;
   color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.msg.is-call .msg-head {
+  color: var(--muted);
+}
+
+.msg-call {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-start;
+  min-height: 46px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: rgba(123, 155, 255, 0.09);
+  color: var(--text);
+}
+
+[data-theme="light"] .msg-call {
+  background: rgba(79, 110, 247, 0.06);
+}
+
+.msg.mine .msg-call {
+  align-self: flex-end;
+  border-radius: 16px 16px 5px 16px;
+}
+
+.msg-call.missed {
+  border-color: rgba(255, 122, 133, 0.45);
+  background: rgba(255, 122, 133, 0.1);
+}
+
+.msg-call-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(123, 155, 255, 0.18);
+  color: var(--accent);
+}
+
+.msg-call.missed .msg-call-icon {
+  background: rgba(255, 122, 133, 0.16);
+  color: var(--danger);
+}
+
+.msg-call-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.msg-call-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.msg-call-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.msg-call-detail {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-call-time {
+  align-self: flex-start;
+  color: var(--muted-2);
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
