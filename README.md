@@ -13,6 +13,8 @@ If PowerShell blocks `npm.ps1` ("running scripts is disabled on this system"), u
 
 When certificates already exist in `certs/`, `npm.cmd start` automatically uses HTTPS and accepts HTTP links on the same port. Set `HTTPS=0` explicitly only for HTTP development on this computer.
 
+*INSTALL MKCERT FIRST*
+
 The server binds to `0.0.0.0` and prints the addresses to open:
 
 ```
