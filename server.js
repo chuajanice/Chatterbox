@@ -6,9 +6,9 @@ import os from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
-  sessionActive, authenticateRequest, cleanupSessions, createSession, invalidateSession,
+  sessionActive, authenticateRequest, cleanupSessions, createSession, invalidateSession, invalidateOtherSessions,
   addFriend, friendsOf, loginUser, lookupUser, normalizeName, normalizeUsername, publicUser,
-  registerUser, removeFriend, validPassword,
+  registerUser, removeFriend, validPassword, loadAppState, saveAppState,
 } from './auth-db.mjs';
 import { fileURLToPath } from 'node:url';
 import { createSinglePortHttpsServer } from './single-port-https.mjs';
@@ -37,7 +37,7 @@ const STUN_MAGIC_COOKIE = 0x2112a442;
 
 const appDir = isSea ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url)));
 const publicDir = path.join(appDir, 'public');
-const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), `chatterbox-files-${PORT}-`));
+const filesDir = process.env.CHATTERBOX_FILES_DIR ? path.resolve(process.env.CHATTERBOX_FILES_DIR) : path.join(appDir, 'uploads');
 const tlsCertPath = path.resolve(process.env.TLS_CERT || path.join(appDir, 'certs', 'cert.pem'));
 const tlsKeyPath = path.resolve(process.env.TLS_KEY || path.join(appDir, 'certs', 'key.pem'));
 // A normal npm start reuses existing certificates without an extra HTTPS step.
@@ -78,6 +78,54 @@ const groupCalls = new GroupCalls({
   activityChanged: () => broadcastCallActivity(),
 });
 let nextConnectionId = 1;
+let saveTimer = null;
+
+function serializeState() {
+  return {
+    generalHistory,
+    dmHistory: [...dmHistory.entries()],
+    groups: [...groups.values()].map((g) => ({ ...g, members: [...g.members] })),
+    groupHistory: [...groupHistory.entries()],
+    rooms: [...rooms.values()],
+    roomHistory: [...roomHistory.entries()],
+    callSessions: [...callSessions.entries()],
+    callHistory: [...callHistory.entries()],
+  };
+}
+
+function loadPersistedState() {
+  const state = loadAppState('chat_state_v1');
+  if (!state || typeof state !== 'object') return;
+  try {
+    if (Array.isArray(state.generalHistory)) generalHistory.push(...state.generalHistory.slice(-MAX_HISTORY));
+    if (Array.isArray(state.dmHistory)) for (const [k, v] of state.dmHistory) if (typeof k === 'string' && Array.isArray(v)) dmHistory.set(k, v.slice(-MAX_HISTORY));
+    if (Array.isArray(state.rooms)) for (const r of state.rooms) if (r?.id && r?.name) { rooms.set(r.id, { id: r.id, name: r.name, createdBy: r.createdBy || '', time: r.time || 0 }); roomHistory.set(r.id, []); }
+    if (Array.isArray(state.roomHistory)) for (const [k, v] of state.roomHistory) if (typeof k === 'string' && Array.isArray(v)) roomHistory.set(k, v.slice(-MAX_HISTORY));
+    if (Array.isArray(state.groups)) for (const g of state.groups) if (g?.id && g?.name) { groups.set(g.id, { id: g.id, name: g.name, createdBy: g.createdBy || '', time: g.time || 0, members: new Set(Array.isArray(g.members) ? g.members : []) }); groupHistory.set(g.id, []); }
+    if (Array.isArray(state.groupHistory)) for (const [k, v] of state.groupHistory) if (typeof k === 'string' && Array.isArray(v)) groupHistory.set(k, v.slice(-MAX_HISTORY));
+    if (Array.isArray(state.callSessions)) for (const [k, v] of state.callSessions) if (typeof k === 'string' && v && typeof v === 'object') callSessions.set(k, v);
+    if (Array.isArray(state.callHistory)) for (const [k, v] of state.callHistory) if (typeof k === 'string' && Array.isArray(v)) callHistory.set(k, v.slice(-MAX_CALL_HISTORY));
+  } catch {
+    // ignore corrupt persisted state; in-memory defaults remain
+  }
+}
+
+function scheduleStateSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveAppState('chat_state_v1', serializeState());
+  }, 250);
+  saveTimer.unref?.();
+}
+function flushStateSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  saveAppState('chat_state_v1', serializeState());
+}
+process.on('SIGINT', () => { flushStateSave(); process.exit(0); });
+process.on('SIGTERM', () => { flushStateSave(); process.exit(0); });
+process.on('exit', () => { try { flushStateSave(); } catch {} });
+loadPersistedState();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -105,13 +153,23 @@ export function cleanText(value, max) {
     .slice(0, max);
 }
 
-function send(res, status, body, headers = {}) {
-  res.writeHead(status, {
+function securityHeaders(extra = {}) {
+  return {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    ...headers,
-  });
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    ...(USE_HTTPS ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+    ...extra,
+  };
+}
+
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, securityHeaders(headers));
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 
@@ -439,6 +497,7 @@ function publishMessage(info, message) {
   history.push(message);
   trimHistory(history);
   deliverToChannel(info, 'message', message);
+  scheduleStateSave();
   if (startsConversation) refreshConversationsFor(info.users);
   return message;
 }
@@ -643,14 +702,25 @@ function handleFileDownload(req, res, fileId) {
 
 function serveStatic(req, res, pathname) {
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const ext = path.extname(relative).toLowerCase();
+  const headers = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': relative === 'index.html' ? 'no-cache' : 'public, max-age=3600, no-transform',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    ...(USE_HTTPS ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+  };
+  if (relative === 'index.html' || ext === '.html') {
+    headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https: wss: ws:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
+  }
   if (isSea) {
     try {
       const data = sea.getRawAsset(relative);
-      const ext = path.extname(relative).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-cache',
-      });
+      res.writeHead(200, headers);
       return res.end(Buffer.from(data));
     } catch {
       if (relative === 'index.html') return send(res, 500, { error: 'App asset missing' });
@@ -663,10 +733,7 @@ function serveStatic(req, res, pathname) {
   }
   fs.readFile(filePath, (err, data) => {
     if (err) return send(res, 404, { error: 'Not found' });
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
-    });
+    res.writeHead(200, headers);
     res.end(data);
   });
 }
@@ -882,6 +949,7 @@ async function handleEdit(req, res) {
   message.mentions = normalizeMentions(info, body.mentions, userId);
   rememberUser(userId, { name: message.name });
   deliverToChannel(info, 'message', message);
+  scheduleStateSave();
   send(res, 200, { ok: true, message });
 }
 
@@ -920,6 +988,7 @@ async function handleDelete(req, res) {
   message.pinnedBy = null;
 
   deliverToChannel(info, 'message-delete', { channel: channelIdFor(info), id, name: message.name, userId });
+  scheduleStateSave();
   send(res, 200, { ok: true });
 }
 
@@ -1013,6 +1082,7 @@ async function handleLeaveGroup(req, res) {
     groups.delete(group.id);
   }
 
+  scheduleStateSave();
   send(res, 200, { ok: true });
   refreshConversationsFor([userId, ...remaining]);
   deliverToChannel({ type: 'group', id: `group:${group.id}`, group }, 'group-members', {
@@ -1041,6 +1111,7 @@ async function handleCreateRoom(req, res) {
   rooms.set(room.id, room);
   roomHistory.set(room.id, []);
   rememberUser(userId, { name: cleanText(body.displayName, MAX_NAME) });
+  scheduleStateSave();
   refreshAllConversations();
   send(res, 200, { ok: true, room: { id: room.id, name: room.name, channel: `room:${room.id}` } });
 }
@@ -1067,6 +1138,7 @@ async function handlePin(req, res) {
   }
 
   deliverToChannel(info, 'message', message);
+  scheduleStateSave();
   send(res, 200, { ok: true, message });
 }
 
@@ -1251,6 +1323,7 @@ async function handleReactions(req, res) {
   if (Object.keys(message.reactions).length === 0) delete message.reactions;
 
   deliverToChannel(info, 'message', message);
+  scheduleStateSave();
   send(res, 200, { ok: true, message });
 }
 
@@ -1272,6 +1345,7 @@ async function handleReadReceipt(req, res) {
   if (!message.readBy.includes(userId)) {
     message.readBy.push(userId);
     deliverToChannel(info, 'read-receipt', { channel: channelIdFor(info), messageId: messageIdValue, userId });
+    scheduleStateSave();
   }
   send(res, 200, { ok: true });
 }
@@ -1454,6 +1528,7 @@ function finishCallRecord(callId, type) {
     channel: dmChannelId(record.fromId, record.toId),
     state: record.state === 'ended' && !record.answeredAt ? 'missed' : record.state,
   });
+  scheduleStateSave();
   broadcastCallActivity();
   return record;
 }
@@ -1478,6 +1553,7 @@ function trackCallSignal(type, { fromId, fromName, toId, callId, data }) {
       duration: 0,
     };
     callSessions.set(callId, record);
+    scheduleStateSave();
     broadcastCallActivity();
     return;
   }
@@ -1487,6 +1563,7 @@ function trackCallSignal(type, { fromId, fromName, toId, callId, data }) {
     if (existing.state !== 'ringing') return;
     existing.state = 'active';
     existing.answeredAt = Date.now();
+    scheduleStateSave();
     broadcastCallActivity();
     return;
   }
@@ -1555,6 +1632,21 @@ function rateLimit(req, kind, max, interval) {
   loginAttempts.set(key, record);
   return record.count <= max;
 }
+const accountLoginFailures = new Map(); // username -> { count, until }
+function accountLocked(username) {
+  const rec = accountLoginFailures.get(username);
+  if (!rec) return false;
+  if (rec.until <= Date.now()) { accountLoginFailures.delete(username); return false; }
+  return rec.until - Date.now();
+}
+function noteLoginFailure(username) {
+  const rec = accountLoginFailures.get(username) || { count: 0, until: 0 };
+  rec.count += 1;
+  const delay = Math.min(15 * 60 * 1000, 1000 * (2 ** Math.max(0, rec.count - 5)));
+  rec.until = Date.now() + delay;
+  accountLoginFailures.set(username, rec);
+}
+function clearLoginFailures(username) { accountLoginFailures.delete(username); }
 function clearLoginAttempts() { /* Keep the IP budget across successful logins. */ }
 function sessionCookie(req, token, maxAge) {
   const secure = req.socket.encrypted ? '; Secure' : '';
@@ -1601,8 +1693,14 @@ async function handleLogin(req, res) {
   if (!username || typeof body.password !== 'string' || body.password.length > 128) {
     return send(res, 401, { error: 'Invalid username or password.' });
   }
+  const lockedMs = accountLocked(username);
+  if (lockedMs) return send(res, 429, { error: `Account temporarily locked. Try again in ${Math.ceil(lockedMs / 1000)} seconds.` }, { 'Retry-After': String(Math.ceil(lockedMs / 1000)) });
   const user = await loginUser(username, body.password);
-  if (!user) return send(res, 401, { error: 'Invalid username or password.' });
+  if (!user) {
+    noteLoginFailure(username);
+    return send(res, 401, { error: 'Invalid username or password.' });
+  }
+  clearLoginFailures(username);
   clearLoginAttempts(req);
   sessionResponse(req, res, user);
 }
@@ -1619,6 +1717,27 @@ function handleLogout(req, res) {
   invalidateSession(req.auth.sessionId);
   for (const client of clients.values()) {
     if (client.sessionId === req.auth.sessionId) client.res.end();
+  }
+  send(res, 200, { ok: true }, {
+    'Set-Cookie': sessionCookie(req, '', 0),
+    'Cache-Control': 'no-store',
+  });
+}
+
+function handleLogoutAll(req, res) {
+  groupCalls.leaveSession(req.auth);
+  for(const record of callSessions.values()) {
+    if(!record.endedAt && [record.fromId,record.toId].includes(req.auth.id)) {
+      const toId=record.fromId===req.auth.id?record.toId:record.fromId;
+      writeToUser(toId,'signal',{fromId:req.auth.id,fromName:req.auth.name,toId,callId:record.callId,type:'hangup',data:null});
+      finishCallRecord(record.callId,'hangup');
+    }
+  }
+  broadcastCallActivity();
+  invalidateOtherSessions(req.auth.id, '');
+  invalidateSession(req.auth.sessionId);
+  for (const client of clients.values()) {
+    if (client.userId === req.auth.id) client.res.end();
   }
   send(res, 200, { ok: true }, {
     'Set-Cookie': sessionCookie(req, '', 0),
@@ -1667,6 +1786,7 @@ function requestHandler(req, res) {
     return send(res, 200, { user: { id: req.auth.id, name: req.auth.name, username: req.auth.username }, csrfToken: req.auth.csrfToken }, { 'Cache-Control': 'no-store' });
   }
   if (req.method === 'POST' && pathname === '/api/auth/logout') return handleLogout(req, res);
+  if (req.method === 'POST' && pathname === '/api/auth/logout-all') return handleLogoutAll(req, res);
   if (req.method === 'GET' && pathname === '/events') return handleEvents(req, res);
   if (req.method === 'POST' && pathname === '/api/messages') return handleSend(req, res);
   if (req.method === 'POST' && pathname === '/api/messages/edit') return handleEdit(req, res);

@@ -30,7 +30,7 @@ export function migrate(file = databasePath) {
     db.exec('BEGIN IMMEDIATE');
     db.exec('CREATE TABLE IF NOT EXISTS schema_info(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
     const version=db.prepare('SELECT MAX(version) AS version FROM schema_info').get().version || 0;
-    if (version > 3) throw new Error('Unsupported future database schema');
+    if (version > 4) throw new Error('Unsupported future database schema');
     if(version < 2) {
       db.exec(`CREATE TABLE IF NOT EXISTS users (
   user_id TEXT PRIMARY KEY,
@@ -70,6 +70,14 @@ CREATE INDEX IF NOT EXISTS user_sessions_user ON user_sessions(user_id, expires_
 CREATE INDEX IF NOT EXISTS friendships_friend ON friendships(friend_id);
 `);
       db.exec('INSERT INTO schema_info(version) VALUES (3)');
+    }
+    if(version < 4) {
+      db.exec(`CREATE TABLE IF NOT EXISTS app_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);`);
+      db.exec('INSERT INTO schema_info(version) VALUES (4)');
     }
     verify(db);
     db.exec('COMMIT');

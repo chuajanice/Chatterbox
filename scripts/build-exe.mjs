@@ -20,6 +20,9 @@ run(nodeExe, ['--experimental-sea-config', 'sea-config.json'], { cwd: root });
 fs.copyFileSync(nodeExe, outExe);
 run('npx.cmd', ['--yes', 'postject@1.0.0-alpha.6', outExe, 'NODE_SEA_BLOB', 'dist/sea-prep.blob', '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'], { cwd: root, shell: true });
 
+const hadNodeModules = fs.existsSync(path.join(root, 'node_modules'));
+const hadPackageLock = fs.existsSync(path.join(root, 'package-lock.json'));
+const reseditDir = path.join(root, 'node_modules', 'resedit');
 try {
   run('npm.cmd', ['install', '--no-save', '--silent', 'resedit@2.0.3'], { cwd: root, stdio: 'inherit', shell: true });
   const RE = await import(pathToFileURL(path.join(root, 'node_modules/resedit/dist/index.js')).href);
@@ -39,7 +42,9 @@ try {
   fs.writeFileSync(outExe, Buffer.from(nt.generate()));
   console.log('Icon applied.');
 } finally {
-  fs.rmSync(path.join(root, 'node_modules'), { recursive: true, force: true });
-  fs.rmSync(path.join(root, 'package-lock.json'), { force: true });
+  // Only clean up temp resedit install; never delete pre-existing project deps/lockfile.
+  if (!hadNodeModules) fs.rmSync(path.join(root, 'node_modules'), { recursive: true, force: true });
+  else fs.rmSync(reseditDir, { recursive: true, force: true });
+  if (!hadPackageLock) fs.rmSync(path.join(root, 'package-lock.json'), { force: true });
 }
 console.log(`Built ${outExe}`);

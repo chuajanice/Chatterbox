@@ -21,14 +21,18 @@ function openDb() {
   d.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
   d.exec('CREATE TABLE IF NOT EXISTS schema_info(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
   const version = d.prepare("SELECT MAX(version) AS version FROM schema_info").get().version || 0;
-  if (version === 3) return d;
+  if (version === 3 || version === 4) {
+    d.exec(`CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`);
+    return d;
+  }
   d.close();
   if (version === 0) {
     migrate(dbPath);
     const d2 = new DatabaseSync(dbPath);
     d2.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
     const v2 = d2.prepare("SELECT MAX(version) AS version FROM schema_info").get().version || 0;
-    if (v2 !== 3) { d2.close(); throw new Error('Database migration failed.'); }
+    if (v2 < 3) { d2.close(); throw new Error('Database migration failed.'); }
+    d2.exec(`CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`);
     return d2;
   }
   throw new Error('Database migration required: run "node scripts/migrate-db.mjs" before starting.');
@@ -45,6 +49,7 @@ const findSession = db.prepare(`SELECT users.user_id, users.name, users.username
  FROM user_sessions JOIN users ON users.user_id = user_sessions.user_id
  WHERE user_sessions.session_id = ? AND user_sessions.expires_at > ? AND users.username IS NOT NULL`);
 const deleteSession = db.prepare('DELETE FROM user_sessions WHERE session_id = ?');
+const deleteUserSessions = db.prepare('DELETE FROM user_sessions WHERE user_id = ? AND session_id != ?');
 const clearExpired = db.prepare('DELETE FROM user_sessions WHERE expires_at <= ?');
 const friendList = db.prepare(`SELECT users.user_id, users.name, users.username
  FROM friendships JOIN users ON users.user_id = friendships.friend_id
@@ -111,6 +116,7 @@ export function authenticateRequest(req) {
   return session ? { ...publicUser(session), sessionId: session.session_id, expiresAt: session.expires_at, csrfToken: csrfForToken(token) } : null;
 }
 export function invalidateSession(id) { deleteSession.run(id); }
+export function invalidateOtherSessions(userId, keepSessionId = '') { deleteUserSessions.run(userId, keepSessionId); }
 export function friendsOf(userId) { return friendList.all(userId); }
 export function addFriend(userId, friendId) {
   if (!userId || !friendId || userId === friendId) return;
@@ -133,3 +139,13 @@ export function removeFriend(userId, friendId) {
 export function cleanupSessions() { clearExpired.run(Date.now()); }
 
 export function sessionActive(id) { return Boolean(db.prepare('SELECT 1 FROM user_sessions WHERE session_id=? AND expires_at>?').get(id,Date.now())); }
+
+const getState = db.prepare('SELECT value FROM app_state WHERE key = ?');
+const putState = db.prepare(`INSERT INTO app_state(key, value, updated_at) VALUES (?, ?, ?)
+  ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`);
+export function loadAppState(key) {
+  try { const row = getState.get(key); return row ? JSON.parse(row.value) : null; } catch { return null; }
+}
+export function saveAppState(key, value) {
+  try { putState.run(key, JSON.stringify(value), Date.now()); } catch { /* best effort; keep serving */ }
+}

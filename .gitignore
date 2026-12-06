@@ -13,3 +13,4 @@ chatterbox.sqlite-wal
 *.sqlite-journal
 *.db
 *.backup-*
+uploads/
