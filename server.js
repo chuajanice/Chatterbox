@@ -946,7 +946,7 @@ async function handleRemoveFriend(req, res) {
   const userId = req.auth.id;
   const friendId = cleanText(body.friendId, 64);
   if (!userId) return send(res, 400, { error: 'Missing sender id' });
-  if (!friendId) return send(res, 400, { error: 'Choose a friend to remove' });
+  if (!friendId) return send(res, 400, { error: 'Choose a favorite to remove' });
 
   removeFriend(userId, friendId);
   refreshFriendsFor([userId, friendId]);

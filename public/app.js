@@ -1316,7 +1316,7 @@ function friendActionButton(user) {
   const button = make('button', 'friend-action', isFriend(user.id) ? '\u2605' : '+');
   button.type = 'button';
   const friend = isFriend(user.id);
-  const label = friend ? `Remove ${user.name} from friends` : `Add ${user.name} as a friend`;
+  const label = friend ? `Remove ${user.name} from favorites` : `Add ${user.name} to favorites`;
   button.title = label;
   button.setAttribute('aria-label', label);
   if (friend) button.classList.add('is-friend');
@@ -1334,9 +1334,9 @@ async function addFriend(user) {
     if (Array.isArray(data.friends)) friends = data.friends;
     renderFriends();
     renderUsers();
-    toast(`${user.name} added to friends`);
+    toast(`${user.name} added to favorites`);
   } catch (error) {
-    toast(`Could not add friend: ${error.message}`, 'error');
+    toast(`Could not add to favorites: ${error.message}`, 'error');
   }
 }
 
@@ -1346,9 +1346,9 @@ async function removeFriend(user) {
     if (Array.isArray(data.friends)) friends = data.friends;
     renderFriends();
     renderUsers();
-    toast(`${user.name} removed from friends`);
+    toast(`${user.name} removed from favorites`);
   } catch (error) {
-    toast(`Could not remove friend: ${error.message}`, 'error');
+    toast(`Could not remove from favorites: ${error.message}`, 'error');
   }
 }
 
@@ -1360,7 +1360,7 @@ function renderFriends() {
   });
   const onlineCount = list.filter((friend) => onlineIds.has(friend.id)).length;
   els.friendsCount.textContent = String(onlineCount);
-  els.friendsCount.title = `${onlineCount} of ${list.length} friends online`;
+  els.friendsCount.title = `${onlineCount} of ${list.length} favorites online`;
   els.friendsEmpty.hidden = list.length > 0;
   els.friends.replaceChildren();
 
