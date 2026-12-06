@@ -1,0 +1,20 @@
+﻿{
+  "main": "dist/chatterbox.bundle.cjs",
+  "output": "dist/sea-prep.blob",
+  "disableExperimentalSEAWarning": true,
+  "useSnapshot": false,
+  "useCodeCache": false,
+  "assets": {
+    "index.html": "public/index.html",
+    "app.js": "public/app.js",
+    "auth-client.js": "public/auth-client.js",
+    "group-call-media.js": "public/group-call-media.js",
+    "icon-192.png": "public/icon-192.png",
+    "icon-512.png": "public/icon-512.png",
+    "icon-maskable-512.png": "public/icon-maskable-512.png",
+    "logo.svg": "public/logo.svg",
+    "manifest.webmanifest": "public/manifest.webmanifest",
+    "styles.css": "public/styles.css",
+    "sw.js": "public/sw.js"
+  }
+}

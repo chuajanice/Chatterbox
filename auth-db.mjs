@@ -3,6 +3,9 @@ import { randomUUID, randomBytes, createHash, scrypt as rawScrypt, timingSafeEqu
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migrate } from './db-migrations.mjs';
+const sea = (() => { try { return process.getBuiltinModule?.('node:sea'); } catch { return null; } })();
+const appDir = sea?.isSea?.() ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(process.argv[1] || process.execPath));
 
 const rawHash = promisify(rawScrypt);
 let hashing = 0;
@@ -12,10 +15,25 @@ async function scrypt(password, salt, length, legacy = false) {
   try { return await rawHash(password, salt, length, {N: legacy ? 16384 : 131072, r:8, p:1, maxmem:160*1024*1024}); }
   finally { hashing--; }
 }
-const db = new DatabaseSync(path.resolve(process.env.CHATTERBOX_DB_PATH || fileURLToPath(new URL('./chatterbox.sqlite', import.meta.url))));
-const version = db.prepare("SELECT MAX(version) AS version FROM schema_info").get().version;
-if (version !== 3) throw new Error('Database migration required: run npm run db:migrate first.');
-db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
+const dbPath = path.resolve(process.env.CHATTERBOX_DB_PATH || path.join(appDir, 'chatterbox.sqlite'));
+function openDb() {
+  const d = new DatabaseSync(dbPath);
+  d.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
+  d.exec('CREATE TABLE IF NOT EXISTS schema_info(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+  const version = d.prepare("SELECT MAX(version) AS version FROM schema_info").get().version || 0;
+  if (version === 3) return d;
+  d.close();
+  if (version === 0) {
+    migrate(dbPath);
+    const d2 = new DatabaseSync(dbPath);
+    d2.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
+    const v2 = d2.prepare("SELECT MAX(version) AS version FROM schema_info").get().version || 0;
+    if (v2 !== 3) { d2.close(); throw new Error('Database migration failed.'); }
+    return d2;
+  }
+  throw new Error('Database migration required: run "node scripts/migrate-db.mjs" before starting.');
+}
+const db = openDb();
 
 export const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const byUsername = db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE');

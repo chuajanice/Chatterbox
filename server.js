@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createRequire } from 'node:module';
 import {
   sessionActive, authenticateRequest, cleanupSessions, createSession, invalidateSession,
   addFriend, friendsOf, loginUser, lookupUser, normalizeName, normalizeUsername, publicUser,
@@ -12,6 +13,9 @@ import {
 import { fileURLToPath } from 'node:url';
 import { createSinglePortHttpsServer } from './single-port-https.mjs';
 import { GroupCalls } from './group-calls.mjs';
+
+const sea = (() => { try { return process.getBuiltinModule?.('node:sea'); } catch { return null; } })();
+const isSea = Boolean(sea?.isSea?.());
 
 const PORT = Number(process.env.PORT) || 3000
 const HOST = process.env.CHATTERBOX_HOST || '0.0.0.0';
@@ -31,7 +35,7 @@ const MAX_CALL_HISTORY = 50;
 const STUN_PORT = Number(process.env.STUN_PORT) || 3478;
 const STUN_MAGIC_COOKIE = 0x2112a442;
 
-const appDir = path.dirname(fileURLToPath(import.meta.url));
+const appDir = isSea ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url)));
 const publicDir = path.join(appDir, 'public');
 const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), `chatterbox-files-${PORT}-`));
 const tlsCertPath = path.resolve(process.env.TLS_CERT || path.join(appDir, 'certs', 'cert.pem'));
@@ -639,6 +643,20 @@ function handleFileDownload(req, res, fileId) {
 
 function serveStatic(req, res, pathname) {
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  if (isSea) {
+    try {
+      const data = sea.getRawAsset(relative);
+      const ext = path.extname(relative).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+      });
+      return res.end(Buffer.from(data));
+    } catch {
+      if (relative === 'index.html') return send(res, 500, { error: 'App asset missing' });
+      return send(res, 404, { error: 'Not found' });
+    }
+  }
   const filePath = path.resolve(publicDir, relative);
   if (filePath !== publicDir && !filePath.startsWith(publicDir + path.sep)) {
     return send(res, 403, { error: 'Forbidden' });

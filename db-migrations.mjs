@@ -1,7 +1,9 @@
 import { DatabaseSync, backup } from 'node:sqlite';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-export const databasePath = path.resolve(process.env.CHATTERBOX_DB_PATH || fileURLToPath(new URL('./chatterbox.sqlite', import.meta.url)));
+const sea = (() => { try { return process.getBuiltinModule?.('node:sea'); } catch { return null; } })();
+const appDir = sea?.isSea?.() ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(process.argv[1] || process.execPath));
+export const databasePath = path.resolve(process.env.CHATTERBOX_DB_PATH || path.join(appDir, 'chatterbox.sqlite'));
 export function verify(db) {
   if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database integrity verification failed');
 }
