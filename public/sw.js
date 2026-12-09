@@ -1,9 +1,10 @@
-const CACHE_NAME = 'chatterbox-shell-v9';
+const CACHE_NAME = 'chatterbox-shell-v10';
 const SHELL = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
+  '/offline.js',
   '/auth-client.js',
   '/group-call-media.js',
   '/logo.svg',

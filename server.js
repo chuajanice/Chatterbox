@@ -3,7 +3,7 @@ import dgram from 'node:dgram';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
   sessionActive, authenticateRequest, cleanupSessions, createSession, invalidateSession, invalidateOtherSessions,
@@ -514,7 +514,7 @@ function deliverToChannel(info, event, data) {
   }
 }
 
-function publishMessage(info, message) {
+function publishMessage(info, message, durable = false) {
   const history = channelHistory(info);
   const startsConversation = info.type === 'dm' && history.length === 0;
   history.push(message);
@@ -526,12 +526,12 @@ function publishMessage(info, message) {
     return message;
   };
   if (usingMysql) return persistMysqlState().then(announce);
-  if (message.kind === 'file' && !flushSqliteState()) {
+  if ((durable || message.kind === 'file') && !flushSqliteState()) {
     history.pop();
     if (trimmed) history.unshift(trimmed);
     return null;
   }
-  if (message.kind !== 'file') scheduleStateSave();
+  if (!durable && message.kind !== 'file') scheduleStateSave();
   return announce();
 }
 
@@ -976,10 +976,29 @@ async function handleSend(req, res) {
   if (!info) return send(res, 400, { error: 'Unknown conversation' });
   if (!canAccess(info, userId)) return send(res, 403, { error: 'You are not part of this conversation' });
 
+  let publicId = messageId();
+  const queued = body.clientId !== undefined;
+  if (queued) {
+    if (body.account !== userId) return send(res, 403, { error: 'Queued text belongs to another account' });
+    if (typeof body.clientId !== 'string' || !/^[a-f0-9]{32}$/.test(body.clientId)) {
+      return send(res, 400, { error: 'Invalid client message ID' });
+    }
+    publicId = createHash('sha256').update(JSON.stringify([userId, channelIdFor(info), body.clientId])).digest('hex');
+    const existing = findMessage(info, publicId);
+    if (existing) {
+      if (usingMysql) await persistMysqlState();
+      return send(res, 200, { ok: true, message: existing });
+    }
+    // Once the anchor falls out of retained history, delivery can no longer be proven.
+    if (channelHistory(info).length >= MAX_HISTORY && !findMessage(info, body.anchor)) {
+      return send(res, 409, { error: 'History moved on. Check the conversation before resending this text.' });
+    }
+  }
+
   rememberUser(userId, { name });
 
   const message = {
-    id: messageId(),
+    id: publicId,
     userId,
     name,
     text,
@@ -990,7 +1009,7 @@ async function handleSend(req, res) {
     readBy: [],
   };
 
-  await publishMessage(info, message);
+  if (!await publishMessage(info, message, queued)) return send(res, 503, { error: 'Could not save message' });
   send(res, 200, { ok: true, message });
 }
 

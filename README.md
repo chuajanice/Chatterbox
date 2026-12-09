@@ -95,3 +95,11 @@ See `IMPLEMENTATION_REPORT.md` for historical registration integration results.
 ## Optional MySQL storage
 
 SQLite is the default. The [MySQL design](docs/mysql/README.md) documents the normalized schema and ERD. The [Phase 3 setup and rehearsal guide](docs/mysql/PHASE-3.md) covers a separate development database, SQLite import, verification and rollback.
+
+### Offline text messaging (Phase 6)
+
+Sign in and open a conversation while connected. If Wi-Fi or the server drops, keep the tab open and send text normally. Each outgoing text stays on this browser with a **Queued for delivery** label until the server acknowledges it. Reopen the same server address in the same browser to resume. On an HTTP LAN address, opening the site from scratch can require connectivity. Files, calls and edits require a live connection.
+
+The browser retains the signed-in profile and up to 20 messages from each of the 30 most recently active conversations, subject to available local storage. Sign out to erase the cached view. If the session expires, sign back into the same account to deliver pending texts. Explicit logout asks before discarding them.
+
+The server assigns delivery order and checks conversation membership again when a text arrives. A retry with the same account, conversation and client message ID returns the existing message, including later edits or deletion. If history has rotated beyond the point where the text was queued and delivery cannot be confirmed, the app preserves the text with an explanation for manual review. Clearing browser site data removes pending texts.

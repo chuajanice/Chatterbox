@@ -17,9 +17,9 @@ export function createAuthClient(fetchRequest = globalThis.fetch.bind(globalThis
       });
     } catch (error) {
       if (error.name === 'TimeoutError' || error.name === 'AbortError') {
-        throw new Error('Chatterbox took too long to respond. Please try again.');
+        throw Object.assign(new Error('Chatterbox took too long to respond. Please try again.'), { offline: true });
       }
-      throw new Error('Cannot connect to Chatterbox. Check that the server is running and open its printed address.');
+      throw Object.assign(new Error('Cannot connect to Chatterbox. Check that the server is running and open its printed address.'), { offline: true });
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {

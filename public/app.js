@@ -1,3 +1,4 @@
+import { outbox, newClientId } from './offline.js';
 import { createAuthClient } from './auth-client.js';
 import { GroupCallMedia } from './group-call-media.js';
 
@@ -1167,6 +1168,16 @@ function renderMessages({ scroll = true } = {}) {
     }
   }
 
+  for (const item of outbox(localStorage, me.id).list().filter(i => i.channel === conversation.id || (i.error && conversation.id === 'general' && !getConversation(i.channel)))) {
+    const row = make('div', 'empty');
+    row.append(make('span', null, item.text), make('small', null, item.error || 'Queued for delivery'));
+    if (item.error) {
+      const dismiss = make('button', null, 'Dismiss');
+      dismiss.onclick = () => { outbox(localStorage, me.id).remove(item.clientId); renderMessages(); };
+      row.append(dismiss);
+    }
+    fragment.append(row);
+  }
   const indicator = make('div', 'typing-indicator');
   indicator.hidden = true;
   fragment.append(indicator);
@@ -1223,6 +1234,7 @@ function sortedConversations() {
 }
 
 function renderChannels() {
+  saveOfflineView();
   els.channels.replaceChildren();
 
   for (const conversation of sortedConversations()) {
@@ -1493,12 +1505,13 @@ async function apiJson(url, options) {
   const data = await response.json().catch(() => ({}));
   if(accountAtStart && accountAtStart!==me.id) throw new Error('Account changed. Please retry.');
   if (response.status === 401 && me.id) { clearAccountState(); location.reload(); }
-  if (!response.ok) throw new Error(data.error || `Server responded ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `Server responded ${response.status}`), { status: response.status });
   return data;
 }
 
-function postJson(url, body) {
+function postJson(url, body, options = {}) {
   return apiJson(url, {
+    ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
     body: JSON.stringify(body),
@@ -2865,6 +2878,57 @@ async function handleSignal(signal) {
 
 /* ---------- Connection ---------- */
 
+const CACHE_KEY = 'chatterbox.offline.snapshot';
+let flushing = false;
+let cacheTimer;
+let cacheReady = false;
+
+function saveOfflineView() {
+  if (!cacheReady || !me.id || me.id !== localStorage.getItem(ACCOUNT_KEY)) return;
+  clearTimeout(cacheTimer);
+  cacheTimer = setTimeout(() => {
+    if (!cacheReady || !me.id || me.id !== localStorage.getItem(ACCOUNT_KEY)) return;
+    const recent = [...conversations].sort((a,b) => (b.lastTime || 0) - (a.lastTime || 0)).slice(0, 30);
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        user: { id: me.id, name: me.name, username: me.username },
+        conversations: recent.map(c => ({ ...c, call: null, online: false, history: (c.history || []).slice(-20) })),
+      }));
+    } catch { localStorage.removeItem(CACHE_KEY); }
+  }, 100);
+}
+
+async function flushOutbox() {
+  const account = me.id;
+  if (!account || !csrfToken || flushing || source?.readyState !== EventSource.OPEN) return;
+  const queue = outbox(localStorage, account);
+  flushing = true;
+  try {
+    for (const item of queue.list()) {
+      if (me.id !== account || localStorage.getItem(ACCOUNT_KEY) !== account) break;
+      if (item.error) continue;
+      try {
+        const result = await postJson('/api/messages', item, { signal: AbortSignal.timeout(15000) });
+        if (me.id !== account || !result.message?.id) break;
+        queue.remove(item.clientId);
+        if (!getConversation(item.channel)?.history?.some(m => m.id === result.message.id)) upsertMessage(result.message);
+      } catch (error) {
+        if (me.id !== account || ![400,403,404,409].includes(error.status)) break;
+        queue.put({ ...item, error: error.message });
+        toast(error.message, 'error');
+      }
+    }
+  } finally {
+    flushing = false;
+    if (me.id === account) renderMessages({ scroll: false });
+  }
+}
+
+setInterval(() => {
+  if (me.id && !csrfToken) void restoreLogin();
+  else if (me.id && outbox(localStorage, me.id).list().some(item => !item.error)) void flushOutbox();
+}, 15000);
+
 function connect() {
   if (source) source.close();
   setStatus('Connecting.', '');
@@ -2904,7 +2968,9 @@ function connect() {
     callActivity = data.callActivity || {};
     renderUsers();
     renderFriends();
+    cacheReady = true;
     applyConversations(data.conversations);
+    void flushOutbox();
     if (call?.kind === 'group' && call.joined) {
       const ongoing = getConversation(call.channel)?.call;
       if (ongoing) handleGroupCall(ongoing);
@@ -3151,14 +3217,18 @@ async function sendMessage() {
         updateComposerBanner();
       }
     } else {
-      await postJson('/api/messages', {
-        id: me.id,
-        name: me.name,
+      outbox(localStorage, me.id).put({
+        account: me.id,
+        clientId: newClientId(),
+        time: Date.now(),
+        anchor: conversation.history?.at(-1)?.id || null,
         text,
         channel: conversation.id,
         replyTo: pendingReply?.id || null,
         mentions,
       });
+      renderMessages();
+      void flushOutbox();
       if (activeId === targetId && pendingReply && replyTo?.id === pendingReply.id) {
         replyTo = null;
         updateComposerBanner();
@@ -4306,6 +4376,9 @@ els.toggleSound.addEventListener('click', () => {
 els.toggleNotify.addEventListener('click', toggleNotifications);
 
 function clearAccountState() {
+  cacheReady = false;
+  clearTimeout(cacheTimer);
+  localStorage.removeItem(CACHE_KEY);
   if(source) { source.close(); source=null; }
   if(call) endCall('Signed out', null);
   connectionId = null;
@@ -4326,6 +4399,7 @@ function clearAccountState() {
   els.meName.textContent='';
 }
 window.addEventListener('storage', event => {
+  if (me.id && event.key?.startsWith('chatterbox.outbox.' + me.id + '.')) renderMessages({ scroll: false });
   if(event.key===ACCOUNT_KEY && event.newValue!==me.id && me.id) { location.reload(); }
 });
 document.getElementById('password-visibility').addEventListener('click', event => {
@@ -4424,8 +4498,11 @@ els.nameForm.addEventListener('submit', async (event) => {
 });
 
 els.changeName.addEventListener('click', async () => {
+  const queue = outbox(localStorage, me.id);
+  if (queue.list().length && !confirm('Log out and discard unsent texts on this device?')) return;
   try {
     await postJson('/api/auth/logout', {});
+    for (const item of queue.list()) queue.remove(item.clientId);
   } catch (error) {
     toast(`Could not log out: ${error.message}`, 'error');
     return;
@@ -4659,10 +4736,23 @@ async function restoreLogin() {
     const data = await authClient.session();
     if (data.user) setAuthenticated(data);
     else {
+      clearAccountState();
       showAuth('login');
       setStatus('Log in or create an account', '');
     }
   } catch (error) {
+    let snapshot;
+    try { snapshot = JSON.parse(localStorage.getItem(CACHE_KEY)); }
+    catch { localStorage.removeItem(CACHE_KEY); }
+    if (me.id && !csrfToken && error.offline) return;
+    if (error.offline && Array.isArray(snapshot?.conversations) && snapshot.user?.id && snapshot.user.id === localStorage.getItem(ACCOUNT_KEY)) {
+      Object.assign(me, snapshot.user);
+      els.meName.textContent = me.name;
+      closeDialog(els.nameDialog);
+      applyConversations(snapshot.conversations);
+      setStatus('Offline · texts will sync on reconnect', 'offline');
+      return;
+    }
     showAuth('login');
     els.authError.textContent = error.message;
     els.authError.hidden = false;

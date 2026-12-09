@@ -6,6 +6,7 @@
   "useCodeCache": false,
   "assets": {
     "index.html": "public/index.html",
+    "offline.js": "public/offline.js",
     "app.js": "public/app.js",
     "auth-client.js": "public/auth-client.js",
     "group-call-media.js": "public/group-call-media.js",

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { outbox, newClientId } from '../public/offline.js';
 import { createAuthClient } from '../public/auth-client.js';
 
 const mysqlTest = process.env.CHATTERBOX_TEST_MYSQL === '1';
@@ -164,6 +165,24 @@ async function main() {
     assert.equal((await fetch(base+'/api/auth/session',{headers:{Origin:'http://other.invalid',Cookie:alice.cookie}})).status,403,'session probe remains same-origin');
     assert.match((await post('/api/auth/login',alice,{username:'alice',password:'correct-horse-123'})).headers.get('set-cookie'),/HttpOnly; SameSite=Lax/);
     const dm='dm:'+ [alice.user.id,bob.user.id].sort().join(':');
+    const values = new Map();
+    const storage = {
+      get length() { return values.size; },
+      key: index => [...values.keys()][index],
+      getItem: key => values.get(key),
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    };
+    const queue = outbox(storage, alice.user.id);
+    const queued = { account: alice.user.id, channel: dm, text: 'Queued offline', clientId: newClientId(), anchor: null, time: Date.now() };
+    queue.put(queued);
+    assert.deepEqual(outbox(storage, bob.user.id).list(), []);
+    const [restored] = outbox(storage, alice.user.id).list();
+    assert.deepEqual(restored, queued);
+    assert.equal((await post('/api/messages', bob, restored)).status, 403);
+    const attempts = await Promise.all([post('/api/messages', alice, restored), post('/api/messages', alice, restored)]);
+    assert.ok(attempts.every(result => result.status === 200));
+    assert.equal(attempts[0].data.message.id, attempts[1].data.message.id);
     r=await post('/api/messages',alice,{channel:dm,text:'Private DM'});assert.equal(r.status,200);
     const dmMessage=r.data.message.id;
     assert.equal((await post('/api/messages',charlie,{channel:dm,text:'Intrusion'})).status,403);
@@ -341,6 +360,12 @@ async function main() {
     await stopServer();
     await startServer();
     const restoredHistory = await api('/api/export?channel=' + encodeURIComponent(dm), { cookie: bob.cookie });
+    const replay = await post('/api/messages', alice, queued);
+    assert.equal(replay.data.message.id, attempts[0].data.message.id);
+    assert.equal(restoredHistory.data.messages.filter(m => m.text === queued.text).length, 1);
+    queue.remove(queued.clientId);
+    assert.deepEqual(queue.list(), []);
+    console.log('PASS: account-isolated text queue, concurrent replay, restart acknowledgement and deduplication');
     assert.equal(restoredHistory.status, 200);
     assert.ok(restoredHistory.data.messages.some(message => message.id === dmMessage && message.text === 'Edited'),
       'private chat history survives restart');
