@@ -9,6 +9,7 @@ import {
   sessionActive, authenticateRequest, cleanupSessions, createSession, invalidateSession, invalidateOtherSessions,
   addFriend, friendsOf, loginUser, lookupUser, normalizeName, normalizeUsername, publicUser,
   registerUser, removeFriend, validPassword, loadAppState, saveAppState,
+  initializeStorage, closeStorage, usingMysql, validateSession,
 } from './auth-db.mjs';
 import { fileURLToPath } from 'node:url';
 import { createSinglePortHttpsServer } from './single-port-https.mjs';
@@ -62,6 +63,7 @@ const inlineFileTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/
 const typing = new Map();       // channelId -> Map<userId, expiresAt>
 const callSessions = new Map(); // callId -> call metadata
 const callHistory = new Map();  // userId -> [callId]
+const finishedGroupCalls = new Map();
 const groupCalls = new GroupCalls({
   getGroup: (channel) => channel.startsWith('group:') ? groups.get(channel.slice(6)) : null,
   isConnected: (id) => { const client = clients.get(id); return Boolean(client && liveClient(client)); },
@@ -74,15 +76,24 @@ const groupCalls = new GroupCalls({
     if (client && liveClient(client)) client.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   },
   broadcast: (channel, data) => deliverToChannel(parseChannel(channel), 'group-call', data),
-  historyChanged: (ids) => { for (const id of ids) writeToUser(id, 'calls', { calls: callsFor(id) }); },
-  publishCallMessage: (call) => publishCallMessage(call),
+  historyChanged: (ids) => {
+    for (const id of ids) writeToUser(id, 'calls', { calls: callsFor(id) });
+    if (usingMysql) scheduleStateSave();
+  },
+  publishCallMessage: (call) => {
+    if (usingMysql) {
+      finishedGroupCalls.set(call.callId, call);
+      if (finishedGroupCalls.size > 2000) finishedGroupCalls.delete(finishedGroupCalls.keys().next().value);
+    }
+    return publishCallMessage(call);
+  },
   activityChanged: () => broadcastCallActivity(),
 });
 let nextConnectionId = 1;
 let saveTimer = null;
 
 function serializeState() {
-  return {
+  const state = {
     generalHistory,
     dmHistory: [...dmHistory.entries()],
     groups: [...groups.values()].map((g) => ({ ...g, members: [...g.members] })),
@@ -92,6 +103,14 @@ function serializeState() {
     callSessions: [...callSessions.entries()],
     callHistory: [...callHistory.entries()],
   };
+  if (usingMysql) {
+    state.groupCallHistory = [...groupCalls.history];
+    state.groupCallRecords = [...finishedGroupCalls.values(), ...Array.from(groupCalls.active.values(), (call) => ({
+      kind: 'group', callId: call.callId, channel: call.channel, fromId: call.fromId, withVideo: call.withVideo,
+      createdAt: call.createdAt, answeredAt: call.answeredAt, state: call.answeredAt ? 'active' : 'ringing',
+    }))];
+  }
+  return state;
 }
 
 function loadPersistedState() {
@@ -106,8 +125,10 @@ function loadPersistedState() {
     if (Array.isArray(state.groupHistory)) for (const [k, v] of state.groupHistory) if (typeof k === 'string' && Array.isArray(v)) groupHistory.set(k, v.slice(-MAX_HISTORY));
     if (Array.isArray(state.callSessions)) for (const [k, v] of state.callSessions) if (typeof k === 'string' && v && typeof v === 'object') callSessions.set(k, v);
     if (Array.isArray(state.callHistory)) for (const [k, v] of state.callHistory) if (typeof k === 'string' && Array.isArray(v)) callHistory.set(k, v.slice(-MAX_CALL_HISTORY));
-  } catch {
-    // ignore corrupt persisted state; in-memory defaults remain
+    if (usingMysql) for (const [id, history] of state.groupCallHistory) groupCalls.history.set(id, history);
+  } catch (error) {
+    if (usingMysql) throw error;
+    // Keep the existing SQLite recovery behavior for invalid saved snapshots.
   }
 }
 
@@ -115,20 +136,39 @@ function scheduleStateSave() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    saveAppState('chat_state_v1', serializeState());
+    if (usingMysql) void persistMysqlState();
+    else flushSqliteState();
   }, 250);
   saveTimer.unref?.();
 }
-function flushStateSave() {
-  if (!saveAppState('chat_state_v1', serializeState())) return false;
-  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  return true;
+
+function flushSqliteState() {
+  try {
+    saveAppState('chat_state_v1', serializeState());
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    return true;
+  } catch (error) {
+    console.error('Could not save SQLite chat state:', error.message);
+    return false;
+  }
 }
-process.on('SIGINT', () => { flushStateSave(); process.exit(0); });
-process.on('SIGTERM', () => { flushStateSave(); process.exit(0); });
-process.on('exit', () => { try { flushStateSave(); } catch {} });
-loadPersistedState();
-restoreFileIndex();
+
+async function persistMysqlState() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    await saveAppState('chat_state_v1', serializeState());
+  } catch (error) {
+    console.error('MySQL chat transaction failed. Stopping Chatterbox:', error.message);
+    process.exit(1);
+  }
+}
+
+async function persistMutation() {
+  if (usingMysql) await persistMysqlState();
+  else scheduleStateSave();
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -491,16 +531,20 @@ function publishMessage(info, message) {
   const startsConversation = info.type === 'dm' && history.length === 0;
   history.push(message);
   const trimmed = history.length > MAX_HISTORY ? history.shift() : null;
-  if (message.kind === 'file' && !flushStateSave()) {
+  const announce = () => {
+    if (trimmed?.kind === 'file') deleteFileRecord(trimmed.file?.id, usingMysql);
+    deliverToChannel(info, 'message', message);
+    if (startsConversation) refreshConversationsFor(info.users);
+    return message;
+  };
+  if (usingMysql) return persistMysqlState().then(announce);
+  if (message.kind === 'file' && !flushSqliteState()) {
     history.pop();
     if (trimmed) history.unshift(trimmed);
     return null;
   }
-  if (trimmed?.kind === 'file') deleteFileRecord(trimmed.file?.id);
-  deliverToChannel(info, 'message', message);
   if (message.kind !== 'file') scheduleStateSave();
-  if (startsConversation) refreshConversationsFor(info.users);
-  return message;
+  return announce();
 }
 
 /* ---------- Typing indicators ---------- */
@@ -562,7 +606,7 @@ function restoreFileIndex() {
   for (const [channel, history] of histories) {
     for (const message of history) {
       const file = message?.file;
-      if (message?.kind !== 'file' || message.deleted || typeof file?.id !== 'string' ||
+      if (message?.kind !== 'file' || message.deleted || file?.availability === 'missing' || typeof file?.id !== 'string' ||
           !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(file.id)) continue;
       const filePath = path.join(filesDir, file.id);
       const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
@@ -579,11 +623,12 @@ function restoreFileIndex() {
   }
 }
 
-function deleteFileRecord(fileId) {
+function deleteFileRecord(fileId, keepBytes = false) {
   const record = files.get(fileId);
   if (!record) return;
   files.delete(fileId);
-  fs.unlink(record.path, () => {});
+  if (!keepBytes) fs.unlink(record.path, () => {});
+  return record;
 }
 
 function receiveFile(req, filePath) {
@@ -661,7 +706,14 @@ async function receiveAuthorizedFile(req, res) {
     return send(res, 400, { error: 'File is empty' });
   }
 
-  if (!sessionActive(req.auth.sessionId)) { fs.unlink(filePath, () => {}); return send(res, 401, {error:'Please log in.'}); }
+  if (!await validateSession(req.auth.sessionId)) {
+    fs.unlink(filePath, () => {});
+    return send(res, 401, { error: 'Please log in.' });
+  }
+  if (!canAccess(parseChannel(channelIdFor(info)), userId)) {
+    fs.unlink(filePath, () => {});
+    return send(res, 403, { error: 'You are not part of this conversation' });
+  }
   const header = Buffer.alloc(12);
   const fd=fs.openSync(filePath,'r'); try { fs.readSync(fd,header,0,12,0); } finally { fs.closeSync(fd); }
   if(header.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) type='image/png';
@@ -684,7 +736,7 @@ async function receiveAuthorizedFile(req, res) {
   };
 
   files.set(fileId, { ...file, path: filePath, channel });
-  if (!publishMessage(info, message)) {
+  if (!await publishMessage(info, message)) {
     deleteFileRecord(fileId);
     return send(res, 500, { error: 'Could not save the attachment.' });
   }
@@ -951,7 +1003,7 @@ async function handleSend(req, res) {
     readBy: [],
   };
 
-  publishMessage(info, message);
+  await publishMessage(info, message);
   send(res, 200, { ok: true, message });
 }
 
@@ -977,8 +1029,8 @@ async function handleEdit(req, res) {
   message.editedAt = Date.now();
   message.mentions = normalizeMentions(info, body.mentions, userId);
   rememberUser(userId, { name: message.name });
+  await persistMutation();
   deliverToChannel(info, 'message', message);
-  scheduleStateSave();
   send(res, 200, { ok: true, message });
 }
 
@@ -1002,7 +1054,7 @@ async function handleDelete(req, res) {
   if (message.kind === 'call') return send(res, 400, { error: 'Call details cannot be unsent' });
   if (message.deleted) return send(res, 200, { ok: true });
 
-  if (message.kind === 'file' && message.file?.id) deleteFileRecord(message.file.id);
+  const attachment = message.kind === 'file' && deleteFileRecord(message.file?.id, usingMysql);
 
   // Keep a tombstone so everyone sees that this message was unsent.
   message.deleted = true;
@@ -1013,11 +1065,16 @@ async function handleDelete(req, res) {
   message.replyTo = null;
   message.mentions = [];
   message.reactions = null;
+  message.readBy = [];
+  message.readTimes = undefined;
   message.pinnedAt = null;
   message.pinnedBy = null;
 
+  await persistMutation();
+  if (usingMysql && attachment) fs.unlink(attachment.path, (error) => {
+    if (error && error.code !== 'ENOENT') console.warn('Could not remove an unsent attachment:', error.message);
+  });
   deliverToChannel(info, 'message-delete', { channel: channelIdFor(info), id, name: message.name, userId });
-  scheduleStateSave();
   send(res, 200, { ok: true });
 }
 
@@ -1032,7 +1089,7 @@ async function handleAddFriend(req, res) {
   if (friendId === userId) return send(res, 400, { error: 'You cannot add yourself' });
   if (!lookupUser(friendId)?.username) return send(res, 404, { error: 'User not found' });
 
-  addFriend(userId, friendId);
+  await addFriend(userId, friendId);
   refreshFriendsFor([userId, friendId]);
   send(res, 200, { ok: true, friends: friendsFor(userId) });
 }
@@ -1046,7 +1103,7 @@ async function handleRemoveFriend(req, res) {
   if (!userId) return send(res, 400, { error: 'Missing sender id' });
   if (!friendId) return send(res, 400, { error: 'Choose a favorite to remove' });
 
-  removeFriend(userId, friendId);
+  await removeFriend(userId, friendId);
   refreshFriendsFor([userId, friendId]);
   send(res, 200, { ok: true, friends: friendsFor(userId) });
 }
@@ -1081,6 +1138,7 @@ async function handleCreateGroup(req, res) {
   };
   groups.set(group.id, group);
   groupHistory.set(group.id, []);
+  await persistMutation();
 
   refreshConversationsFor(members);
   send(res, 200, { ok: true, group: { id: group.id, name: group.name, channel: `group:${group.id}` } });
@@ -1105,13 +1163,13 @@ async function handleLeaveGroup(req, res) {
 
   if (remaining.length === 0) {
     for (const message of groupHistory.get(group.id) || []) {
-      if (message.kind === 'file' && message.file?.id) deleteFileRecord(message.file.id);
+      if (message.kind === 'file' && message.file?.id) deleteFileRecord(message.file.id, usingMysql);
     }
     groupHistory.delete(group.id);
     groups.delete(group.id);
   }
 
-  scheduleStateSave();
+  await persistMutation();
   send(res, 200, { ok: true });
   refreshConversationsFor([userId, ...remaining]);
   deliverToChannel({ type: 'group', id: `group:${group.id}`, group }, 'group-members', {
@@ -1140,7 +1198,7 @@ async function handleCreateRoom(req, res) {
   rooms.set(room.id, room);
   roomHistory.set(room.id, []);
   rememberUser(userId, { name: cleanText(body.displayName, MAX_NAME) });
-  scheduleStateSave();
+  await persistMutation();
   refreshAllConversations();
   send(res, 200, { ok: true, room: { id: room.id, name: room.name, channel: `room:${room.id}` } });
 }
@@ -1166,8 +1224,8 @@ async function handlePin(req, res) {
     message.pinnedBy = userId;
   }
 
+  await persistMutation();
   deliverToChannel(info, 'message', message);
-  scheduleStateSave();
   send(res, 200, { ok: true, message });
 }
 
@@ -1351,8 +1409,8 @@ async function handleReactions(req, res) {
   else delete message.reactions[emoji];
   if (Object.keys(message.reactions).length === 0) delete message.reactions;
 
+  await persistMutation();
   deliverToChannel(info, 'message', message);
-  scheduleStateSave();
   send(res, 200, { ok: true, message });
 }
 
@@ -1373,8 +1431,9 @@ async function handleReadReceipt(req, res) {
   message.readBy = message.readBy || [];
   if (!message.readBy.includes(userId)) {
     message.readBy.push(userId);
+    if (usingMysql) (message.readTimes ??= {})[userId] = Date.now();
+    await persistMutation();
     deliverToChannel(info, 'read-receipt', { channel: channelIdFor(info), messageId: messageIdValue, userId });
-    scheduleStateSave();
   }
   send(res, 200, { ok: true });
 }
@@ -1630,6 +1689,7 @@ async function handleSignal(req, res) {
 
   rememberUser(fromId, { name: fromName });
   trackCallSignal(type, { fromId, fromName, toId, callId, data: body.data ?? null });
+  if (usingMysql && type !== 'ice') await persistMysqlState();
   writeToUser(toId, 'signal', {
     fromId,
     fromName,
@@ -1644,7 +1704,9 @@ async function handleSignal(req, res) {
 async function handleGroupCall(req, res, action) {
   const { body, error } = await readBodyOrFail(req, res);
   if (error) return;
-  send(res, 200, groupCalls.execute(action, req.auth, body));
+  const result = groupCalls.execute(action, req.auth, body);
+  if (usingMysql && ['start', 'join', 'leave'].includes(action)) await persistMysqlState();
+  send(res, 200, result);
 }
 
 // Registration and login are deliberately separate from the legacy chat routes.
@@ -1687,8 +1749,8 @@ function requireSecureLogin(req, res) {
   send(res, 426, { error: 'Use HTTPS to register or log in from another device on the LAN.' });
   return false;
 }
-function sessionResponse(req, res, user) {
-  const session = createSession(user);
+async function sessionResponse(req, res, user) {
+  const session = await createSession(user);
   rememberUser(user.user_id, { name: user.name });
   send(res, 200, { ok: true, user: publicUser(user), csrfToken: session.csrfToken }, {
     'Set-Cookie': sessionCookie(req, session.token, 7 * 24 * 60 * 60),
@@ -1707,9 +1769,9 @@ async function handleRegister(req, res) {
   if (!validPassword(body.password)) return send(res, 400, { error: 'Password must have 8–128 characters.' });
   try {
     const user = await registerUser(name, username, body.password);
-    sessionResponse(req, res, user);
+    await sessionResponse(req, res, user);
   } catch (err) {
-    if (String(err.message).includes('UNIQUE constraint failed')) return send(res, 409, { error: 'Username is already taken.' });
+    if (err.code === 'ER_DUP_ENTRY' || String(err.message).includes('UNIQUE constraint failed')) return send(res, 409, { error: 'Username is already taken.' });
     throw err;
   }
 }
@@ -1731,9 +1793,9 @@ async function handleLogin(req, res) {
   }
   clearLoginFailures(username);
   clearLoginAttempts(req);
-  sessionResponse(req, res, user);
+  await sessionResponse(req, res, user);
 }
-function handleLogout(req, res) {
+async function handleLogout(req, res) {
   groupCalls.leaveSession(req.auth);
   for(const record of callSessions.values()) {
     if(!record.endedAt && [record.fromId,record.toId].includes(req.auth.id)) {
@@ -1743,7 +1805,7 @@ function handleLogout(req, res) {
     }
   }
   broadcastCallActivity();
-  invalidateSession(req.auth.sessionId);
+  await invalidateSession(req.auth.sessionId);
   for (const client of clients.values()) {
     if (client.sessionId === req.auth.sessionId) client.res.end();
   }
@@ -1753,7 +1815,7 @@ function handleLogout(req, res) {
   });
 }
 
-function handleLogoutAll(req, res) {
+async function handleLogoutAll(req, res) {
   groupCalls.leaveSession(req.auth);
   for(const record of callSessions.values()) {
     if(!record.endedAt && [record.fromId,record.toId].includes(req.auth.id)) {
@@ -1763,8 +1825,8 @@ function handleLogoutAll(req, res) {
     }
   }
   broadcastCallActivity();
-  invalidateOtherSessions(req.auth.id, '');
-  invalidateSession(req.auth.sessionId);
+  await invalidateOtherSessions(req.auth.id, '');
+  await invalidateSession(req.auth.sessionId);
   for (const client of clients.values()) {
     if (client.userId === req.auth.id) client.res.end();
   }
@@ -1779,7 +1841,8 @@ function validCsrf(req) {
   return timingSafeEqual(Buffer.from(supplied), Buffer.from(req.auth.csrfToken));
 }
 
-function requestHandler(req, res) {
+async function requestHandler(req, res) {
+  if (stopping) return send(res, 503, { error: 'Chatterbox is shutting down.' });
   let pathname;
   try { pathname = new URL(req.url, 'http://localhost').pathname; } catch { return send(res,400,{error:'Invalid request URL'}); }
   if (pathname.startsWith('/api/') && req.method==='POST' && pathname!=='/api/files' && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(res,415,{error:'Expected application/json'});
@@ -1796,14 +1859,14 @@ function requestHandler(req, res) {
   // A signed-out visitor is a normal state, not a failed protected request.
   if (req.method === 'GET' && pathname === '/api/auth/session') {
     if (!requireSecureLogin(req, res)) return;
-    const session = authenticateRequest(req);
+    const session = await authenticateRequest(req);
     return send(res, 200, {
       user: session ? { id: session.id, name: session.name, username: session.username } : null,
       csrfToken: session?.csrfToken || null,
     });
   }
   if (pathname === '/events' || pathname.startsWith('/api/')) {
-    req.auth = authenticateRequest(req);
+    req.auth = await authenticateRequest(req);
     if (!req.auth) return send(res, 401, { error: 'Please log in.' });
     if (!requireSecureLogin(req,res)) return;
     const signalling = pathname === '/api/signal' || pathname === '/api/group-calls/signal';
@@ -1898,7 +1961,6 @@ function startStunServer() {
   });
 }
 
-startStunServer();
 
 function safeRequestHandler(req, res) {
   Promise.resolve().then(() => requestHandler(req, res)).catch((error) => {
@@ -1924,13 +1986,24 @@ if (USE_HTTPS) {
   server = http.createServer(requestOptions, safeRequestHandler);
 }
 
-setInterval(() => {
+setInterval(async () => {
+  if (stopping) return;
   for (const client of clients.values()) {
-    if (liveClient(client)) client.res.write(': ping\n\n');
+    if (!liveClient(client)) continue;
+    try {
+      if (usingMysql && !await validateSession(client.sessionId)) client.res.end();
+      else if (liveClient(client)) client.res.write(': ping\n\n');
+    } catch {
+      client.res.end();
+    }
   }
 }, 25_000).unref();
 
-setInterval(cleanupSessions, 10 * 60 * 1000).unref();
+setInterval(async () => {
+  if (stopping) return;
+  try { await cleanupSessions(); }
+  catch (error) { console.error('Could not clean up expired sessions:', error.message); }
+}, 10 * 60 * 1000).unref();
 
 setInterval(() => {
   for (const channel of [...typing.keys()]) {
@@ -1950,33 +2023,53 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-server.listen(PORT, HOST, () => {
-  let addresses = [];
-  try {
-    addresses = Object.values(os.networkInterfaces())
-      .flat()
-      .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
-      .map((iface) => iface.address);
-  } catch (error) {
-    console.warn('Could not list LAN addresses:', error.message);
-  }
+async function startServer() {
+  await initializeStorage();
+  loadPersistedState();
+  restoreFileIndex();
+  startStunServer();
+  server.listen(PORT, HOST, () => {
+    let addresses = [];
+    try {
+      addresses = Object.values(os.networkInterfaces())
+        .flat()
+        .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
+        .map((iface) => iface.address);
+    } catch (error) {
+      console.warn('Could not list LAN addresses:', error.message);
+    }
 
-  console.log(`Chatterbox is running${USE_HTTPS ? ' with HTTPS' : ''}. Open one of these on any device on the same network:\n`);
-  console.log(`  On this machine:  ${scheme}://localhost:${PORT}`);
-  for (const address of addresses) console.log(`  On the LAN:       ${scheme}://${address}:${PORT}`);
-  if (USE_HTTPS) {
-    console.log(`\n  HTTP links also open Chatterbox automatically: http://<LAN-IP>:${PORT} redirects to HTTPS on this same port.`);
-    console.log('  The certificate is self-signed unless you supplied your own. Your browser must trust it.');
-  }
-  else console.log('\n  LAN registration and login require HTTPS. Run "npm run start:https" and open its HTTPS address.');
-  if (addresses.length === 0) console.log('  No LAN address found — check your network connection.');
-  console.log('\nPress Ctrl+C to stop.');
-});
-
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => {
-    for (const client of clients.values()) client.res.end();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1000).unref();
+    console.log(`Chatterbox is running${USE_HTTPS ? ' with HTTPS' : ''}. Open one of these on any device on the same network:\n`);
+    console.log(`  On this machine:  ${scheme}://localhost:${PORT}`);
+    for (const address of addresses) console.log(`  On the LAN:       ${scheme}://${address}:${PORT}`);
+    if (USE_HTTPS) {
+      console.log(`\n  HTTP links also open Chatterbox automatically: http://<LAN-IP>:${PORT} redirects to HTTPS on this same port.`);
+      console.log('  The certificate is self-signed unless you supplied your own. Your browser must trust it.');
+    }
+    else console.log('\n  LAN registration and login require HTTPS. Run "npm run start:https" and open its HTTPS address.');
+    if (addresses.length === 0) console.log('  No LAN address found — check your network connection.');
+    console.log('\nPress Ctrl+C to stop.');
   });
 }
+
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    for (const client of clients.values()) client.res.end();
+    server.close(async () => {
+      if (usingMysql) await persistMysqlState();
+      else if (!flushSqliteState()) process.exit(1);
+      await closeStorage();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 8000).unref();
+  });
+}
+
+startServer().catch(async (error) => {
+  console.error('Could not start Chatterbox:', error.message);
+  await closeStorage();
+  process.exit(1);
+});

@@ -77,9 +77,9 @@ SET @room_message = LAST_INSERT_ID();
 CALL expect_schema_error(
   'INSERT INTO messages (conversation_id, public_id, sender_id, sender_name_at_send, kind, body, created_at) VALUES (@dm_id, ''m1'', ''alice'', ''Alice'', ''text'', ''duplicate'', ''2026-01-01'')',
   1062);
-INSERT INTO message_replies VALUES (@dm_id, @file_message, @text_message, NULL, 'Alice', 'Hello 🌏');
+INSERT INTO message_replies VALUES (@dm_id, @file_message, @text_message, NULL, 'alice', 'Alice', 'Hello 🌏');
 CALL expect_schema_error(
-  'INSERT INTO message_replies VALUES (@room_id, @room_message, @text_message, NULL, ''Alice'', ''other scope'')', 1452);
+  'INSERT INTO message_replies VALUES (@room_id, @room_message, @text_message, NULL, ''alice'', ''Alice'', ''other scope'')', 1452);
 
 INSERT INTO attachments VALUES (@file_message, '00000000-0000-4000-8000-000000000001', 'Notes.txt',
   'application/octet-stream', 12, 'available');
@@ -95,7 +95,7 @@ CALL assert_schema((SELECT COUNT(*) FROM message_reactions WHERE message_pk = @t
 INSERT INTO calls (conversation_id, public_id, started_by, media_kind, state, created_at, answered_at, ended_at)
 VALUES (@dm_id, 'call-one', 'alice', 'voice', 'ended', '2026-01-01 12:00:00', '2026-01-01 12:00:01', '2026-01-01 12:00:03');
 SET @call_id = LAST_INSERT_ID();
-INSERT INTO call_participants VALUES (@call_id, 'alice', '2026-01-01 12:00:01', '2026-01-01 12:00:03');
+INSERT INTO call_participants VALUES (@call_id, 'alice', '2026-01-01 12:00:01', '2026-01-01 12:00:03', 2);
 INSERT INTO messages (conversation_id, public_id, sender_id, sender_name_at_send, kind, body, created_at)
 VALUES (@dm_id, 'm3', 'alice', 'Alice', 'call', 'Voice call', '2026-01-01 12:00:03');
 SET @call_message = LAST_INSERT_ID();

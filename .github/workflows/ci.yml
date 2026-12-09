@@ -20,6 +20,10 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: chatterbox-ci-only
           MYSQL_DATABASE: chatterbox_schema_ci
+          MYSQL_USER: chatterbox_ci
+          MYSQL_PASSWORD: chatterbox-ci-user
+        ports:
+          - 3306/tcp
         options: >-
           --health-cmd="mysqladmin ping --protocol=tcp -h 127.0.0.1 --silent"
           --health-interval=5s
@@ -33,3 +37,25 @@ jobs:
         run: |
           docker exec -i "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE"' < docs/mysql/schema.sql
           docker exec -i "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE"' < docs/mysql/schema-smoke.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Rehearse SQLite migration and run the app against MySQL
+        env:
+          CHATTERBOX_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          CHATTERBOX_MYSQL_DATABASE: chatterbox_schema_ci
+          CHATTERBOX_MYSQL_USER: chatterbox_ci
+          CHATTERBOX_MYSQL_PASSWORD: chatterbox-ci-user
+        run: npm run test:mysql
+      - name: Restore a MySQL backup in a second disposable database
+        env:
+          MYSQL_SERVICE: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --no-tablespaces "$MYSQL_DATABASE"' > "$RUNNER_TEMP/chatterbox.sql"
+          docker exec "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE chatterbox_restore_ci"'
+          docker exec -i "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot chatterbox_restore_ci' < "$RUNNER_TEMP/chatterbox.sql"
+          docker exec "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e "SELECT COUNT(*) FROM chatterbox_schema_ci.messages; SELECT COUNT(*) FROM chatterbox_restore_ci.messages;"' > "$RUNNER_TEMP/chatterbox-counts"
+          test "$(wc -l < "$RUNNER_TEMP/chatterbox-counts")" -eq 2
+          test "$(sort -u "$RUNNER_TEMP/chatterbox-counts" | wc -l)" -eq 1
+          test "$(head -1 "$RUNNER_TEMP/chatterbox-counts")" -gt 0

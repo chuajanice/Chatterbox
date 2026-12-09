@@ -8,7 +8,7 @@ const runningAsExe = Boolean(sea?.isSea?.());
 const appDir = runningAsExe ? path.dirname(process.execPath) : path.dirname(fileURLToPath(import.meta.url));
 export const SCHEMA_VERSION = 4;
 
-function resolveDatabasePath() {
+export function resolveDatabasePath() {
   if (process.env.CHATTERBOX_DB_PATH) return path.resolve(process.env.CHATTERBOX_DB_PATH);
   const currentPath = path.join(appDir, 'chatterbox.sqlite');
   if (runningAsExe) return currentPath;
@@ -19,14 +19,13 @@ function resolveDatabasePath() {
   throw new Error(`Two Chatterbox databases found. Set CHATTERBOX_DB_PATH to the database you want to use: ${currentPath} or ${legacyPath}`);
 }
 
-export const databasePath = resolveDatabasePath();
 export function verify(db) {
   if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database integrity verification failed');
 }
 export function snapshot(db) {
   return db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(({name}) => ({name, rows:db.prepare('SELECT * FROM "'+name.replaceAll('"','""')+'" ORDER BY rowid').all()}));
 }
-export async function verifiedBackup(file = databasePath) {
+export async function verifiedBackup(file = resolveDatabasePath()) {
   const source = new DatabaseSync(file, {readOnly:true});
   const destination = file + '.backup-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.sqlite';
   try {
@@ -38,7 +37,7 @@ export async function verifiedBackup(file = databasePath) {
     return destination;
   } finally { source.close(); }
 }
-export function migrate(file = databasePath) {
+export function migrate(file = resolveDatabasePath()) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
   try {

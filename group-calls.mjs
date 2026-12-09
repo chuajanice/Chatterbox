@@ -50,7 +50,7 @@ export class GroupCalls {
       entry = {
         kind: 'group', callId: call.callId, channel: call.channel, peerName: call.name,
         direction: call.fromId === participant.id ? 'outgoing' : 'incoming', withVideo: call.withVideo,
-        createdAt: call.createdAt, answeredAt: 0, endedAt: 0, duration: 0, state: 'ringing',
+        createdAt: call.createdAt, joinedAt: participant.joinedAt, answeredAt: 0, endedAt: 0, duration: 0, state: 'ringing',
       };
       entries.unshift(entry);
       entries.splice(50);

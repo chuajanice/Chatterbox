@@ -1,8 +1,25 @@
-import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, randomBytes, createHash, scrypt as rawScrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import fs from 'node:fs';
-import { databasePath, migrate, SCHEMA_VERSION } from './db-migrations.mjs';
+import { createSqliteStore } from './sqlite-store.mjs';
+
+const backend = process.env.CHATTERBOX_STORAGE || 'sqlite';
+if (!['sqlite', 'mysql'].includes(backend)) throw new Error('CHATTERBOX_STORAGE must be sqlite or mysql');
+export const usingMysql = backend === 'mysql';
+let store;
+
+export async function initializeStorage() {
+  if (usingMysql) {
+    if (process.getBuiltinModule?.('node:sea')?.isSea?.()) {
+      throw new Error('Run Chatterbox with Node.js to use MySQL.');
+    }
+    const { createMysqlStore } = await import('./mysql-store.mjs');
+    store = await createMysqlStore();
+  } else {
+    store = createSqliteStore();
+  }
+}
+
+export function closeStorage() { return store?.close(); }
 
 const rawHash = promisify(rawScrypt);
 let hashing = 0;
@@ -12,46 +29,11 @@ async function scrypt(password, salt, length, legacy = false) {
   try { return await rawHash(password, salt, length, {N: legacy ? 16384 : 131072, r:8, p:1, maxmem:160*1024*1024}); }
   finally { hashing--; }
 }
-function openDb() {
-  if (!fs.existsSync(databasePath)) migrate(databasePath);
-
-  const db = new DatabaseSync(databasePath);
-  db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
-  const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
-  const version = hasTable.get('schema_info')
-    ? db.prepare('SELECT MAX(version) AS version FROM schema_info').get().version
-    : 0;
-  // Some version-3 databases already have app_state from a previous server startup.
-  if ((version === 3 || version === SCHEMA_VERSION) && hasTable.get('app_state')) return db;
-
-  db.close();
-  if (version > SCHEMA_VERSION) throw new Error('Unsupported future database schema');
-  throw new Error('Database migration required: run "npm run db:migrate" before starting.');
-}
-const db = openDb();
-
 export const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
-const byUsername = db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE');
-const byId = db.prepare('SELECT user_id, name, username FROM users WHERE user_id = ?');
-const insertUser = db.prepare(`INSERT INTO users
-  (user_id, name, username, password_hash, created_at) VALUES (?, ?, ?, ?, ?)`);
-const insertSession = db.prepare('INSERT INTO user_sessions (session_id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)');
-const findSession = db.prepare(`SELECT users.user_id, users.name, users.username, user_sessions.session_id, user_sessions.expires_at
- FROM user_sessions JOIN users ON users.user_id = user_sessions.user_id
- WHERE user_sessions.session_id = ? AND user_sessions.expires_at > ? AND users.username IS NOT NULL`);
-const deleteSession = db.prepare('DELETE FROM user_sessions WHERE session_id = ?');
-const deleteUserSessions = db.prepare('DELETE FROM user_sessions WHERE user_id = ? AND session_id != ?');
-const clearExpired = db.prepare('DELETE FROM user_sessions WHERE expires_at <= ?');
-const friendList = db.prepare(`SELECT users.user_id, users.name, users.username
- FROM friendships JOIN users ON users.user_id = friendships.friend_id
- WHERE friendships.user_id = ? ORDER BY users.name COLLATE NOCASE`);
-const insertFriendship = db.prepare('INSERT OR IGNORE INTO friendships (user_id, friend_id, created_at) VALUES (?, ?, ?)');
-const deleteFriendships = db.prepare('DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)');
-
 export function publicUser(user) {
   return { id: user.user_id, name: user.name, username: user.username };
 }
-export function lookupUser(id) { return byId.get(id); }
+export function lookupUser(id) { return store.lookupUser(id); }
 export function normalizeUsername(value) {
   const username = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return /^[a-z0-9_.]{3,24}$/.test(username) ? username : '';
@@ -78,11 +60,11 @@ export async function verifyPassword(password, stored) {
 export async function registerUser(name, username, password) {
   const user_id = randomUUID();
   const password_hash = await hashPassword(password);
-  insertUser.run(user_id, name, username, password_hash, Date.now());
+  await store.insertUser(user_id, name, username, password_hash, Date.now());
   return { user_id, name, username };
 }
 export async function loginUser(username, password) {
-  const user = byUsername.get(username);
+  const user = await store.userByName(username);
   // Burn comparable password-hashing time for unknown usernames.
   if (!user) {
     await scrypt(password, '00000000000000000000000000000000', 64);
@@ -92,57 +74,31 @@ export async function loginUser(username, password) {
 }
 function hashToken(token) { return createHash('sha256').update(token).digest('hex'); }
 export function csrfForToken(token) { return createHash('sha256').update(`chatterbox-csrf:${token}`).digest('hex'); }
-export function createSession(user) {
+export async function createSession(user) {
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
-  insertSession.run(hashToken(token), user.user_id, now, now + SESSION_DURATION_MS);
+  await store.insertSession(hashToken(token), user.user_id, now, now + SESSION_DURATION_MS);
   return { token, expiresAt: now + SESSION_DURATION_MS, csrfToken: csrfForToken(token) };
 }
-export function authenticateRequest(req) {
+export async function authenticateRequest(req) {
   const cookies = String(req.headers.cookie || '').split(';').map((pair) => pair.trim());
   const item = cookies.find((pair) => pair.startsWith('cb_session='));
   const token = item ? item.slice('cb_session='.length) : '';
   if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
-  const session = findSession.get(hashToken(token), Date.now());
+  const session = await store.findSession(hashToken(token), Date.now());
   return session ? { ...publicUser(session), sessionId: session.session_id, expiresAt: session.expires_at, csrfToken: csrfForToken(token) } : null;
 }
-export function invalidateSession(id) { deleteSession.run(id); }
-export function invalidateOtherSessions(userId, keepSessionId = '') { deleteUserSessions.run(userId, keepSessionId); }
-export function friendsOf(userId) { return friendList.all(userId); }
+export function invalidateSession(id) { return store.revokeSession(id); }
+export function invalidateOtherSessions(userId, keepSessionId = '') { return store.revokeOtherSessions(userId, keepSessionId); }
+export function friendsOf(userId) { return store.friendsOf(userId); }
 export function addFriend(userId, friendId) {
-  if (!userId || !friendId || userId === friendId) return;
-  const now = Date.now();
-  // Friendships are mutual, so store both directions.
-  db.exec('BEGIN');
-  try {
-    insertFriendship.run(userId, friendId, now);
-    insertFriendship.run(friendId, userId, now);
-    db.exec('COMMIT');
-  } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
-    throw error;
-  }
+  if (userId && friendId && userId !== friendId) return store.addFriend(userId, friendId, Date.now());
 }
 export function removeFriend(userId, friendId) {
-  if (!userId || !friendId) return;
-  deleteFriendships.run(userId, friendId, friendId, userId);
+  if (userId && friendId && userId !== friendId) return store.removeFriend(userId, friendId);
 }
-export function cleanupSessions() { clearExpired.run(Date.now()); }
-
-export function sessionActive(id) { return Boolean(db.prepare('SELECT 1 FROM user_sessions WHERE session_id=? AND expires_at>?').get(id,Date.now())); }
-
-const getState = db.prepare('SELECT value FROM app_state WHERE key = ?');
-const putState = db.prepare(`INSERT INTO app_state(key, value, updated_at) VALUES (?, ?, ?)
-  ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`);
-export function loadAppState(key) {
-  try { const row = getState.get(key); return row ? JSON.parse(row.value) : null; } catch { return null; }
-}
-export function saveAppState(key, value) {
-  try {
-    putState.run(key, JSON.stringify(value), Date.now());
-    return true;
-  } catch (error) {
-    console.error('Could not save Chatterbox chat state:', error.message);
-    return false;
-  }
-}
+export function cleanupSessions() { return store.removeExpired(Date.now()); }
+export function sessionActive(id) { return store.sessionActive(id, Date.now()); }
+export function validateSession(id) { return store.findSession(id, Date.now()); }
+export function loadAppState(key) { return store.loadState(key); }
+export function saveAppState(key, value) { return store.saveState(key, value); }

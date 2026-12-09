@@ -108,10 +108,12 @@ CREATE TABLE message_replies (
   message_pk BIGINT UNSIGNED NOT NULL,
   target_message_pk BIGINT UNSIGNED NULL,
   unresolved_target_public_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  quoted_user_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
   quoted_sender_name VARCHAR(24) NOT NULL,
   quoted_text VARCHAR(4000) NOT NULL,
   PRIMARY KEY (conversation_id, message_pk),
   KEY ix_reply_target (conversation_id, target_message_pk),
+  CONSTRAINT fk_reply_author FOREIGN KEY (quoted_user_id) REFERENCES users (user_id),
   CONSTRAINT fk_reply_message FOREIGN KEY (conversation_id, message_pk)
     REFERENCES messages (conversation_id, message_pk) ON DELETE CASCADE,
   CONSTRAINT fk_reply_target FOREIGN KEY (conversation_id, target_message_pk)
@@ -175,6 +177,7 @@ CREATE TABLE calls (
   created_at DATETIME(3) NOT NULL,
   answered_at DATETIME(3) NULL,
   ended_at DATETIME(3) NULL,
+  duration_seconds INT UNSIGNED NOT NULL DEFAULT 0,
   UNIQUE KEY uq_call_public_id (conversation_id, public_id),
   UNIQUE KEY uq_call_scope (conversation_id, call_pk),
   KEY ix_call_timeline (conversation_id, created_at, call_pk),
@@ -192,6 +195,7 @@ CREATE TABLE call_participants (
   user_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   joined_at DATETIME(3) NULL,
   left_at DATETIME(3) NULL,
+  duration_seconds INT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (call_pk, user_id),
   KEY ix_call_participant_user (user_id, call_pk),
   CONSTRAINT fk_call_participant_call FOREIGN KEY (call_pk) REFERENCES calls (call_pk) ON DELETE CASCADE,
