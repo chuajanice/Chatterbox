@@ -12,6 +12,7 @@ import { createAuthClient } from '../public/auth-client.js';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const temp = mkdtempSync(path.join(os.tmpdir(), 'chatterbox-auth-test-'));
 const dbPath = path.join(temp, 'test.sqlite');
+const uploads = path.join(temp, 'uploads');
 migrate(dbPath);
 let server;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,7 +34,7 @@ async function startServer() {
   serverError = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, HTTPS:'0', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath },
+    env: { ...process.env, HTTPS:'0', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath, CHATTERBOX_FILES_DIR: uploads },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (buf) => { serverError += String(buf); });
@@ -321,6 +322,25 @@ async function main() {
     assert.equal(r.status, 401, 'bad password rejected');
     await stopServer();
     await startServer();
+    const restoredHistory = await api('/api/export?channel=' + encodeURIComponent(dm), { cookie: bob.cookie });
+    assert.equal(restoredHistory.status, 200);
+    assert.ok(restoredHistory.data.messages.some(message => message.id === dmMessage && message.text === 'Edited'),
+      'private chat history survives restart');
+    assert.ok(restoredHistory.data.messages.some(message => message.file?.id === upload.data.message.file.id),
+      'attachment metadata survives restart');
+    download = await fetch(base + fileRoute, { headers: { Cookie: bob.cookie } });
+    assert.equal(download.status, 200);
+    assert.equal(await download.text(), '<script>alert(1)</script>', 'attachment bytes survive restart');
+    const outsider = extractIdentity(await api('/api/auth/login', {
+      method: 'POST', body: { username: 'charlie', password: 'differentpass123' },
+    }));
+    assert.equal((await api(fileRoute, { cookie: outsider.cookie })).status, 403,
+      'an outsider still cannot download a private attachment after restart');
+    assert.equal((await api(fileRoute)).status, 401);
+    const removed = await post('/api/messages/delete', alice, { channel: dm, messageId: upload.data.message.id });
+    assert.equal(removed.status, 200);
+    assert.equal((await api(fileRoute, { cookie: bob.cookie })).status, 404);
+    console.log('PASS: chat and attachments survive restart with private access checks and deletion');
     assert.equal((await api('/api/friends',{cookie:alice.cookie})).data.friends[0].id,bob.user.id,'friendships survive restart');
     assert.deepEqual((await auth.session()).user, alice.user, 'client session restore survives a server restart');
     r = await api('/api/auth/me', { cookie: alice.cookie });

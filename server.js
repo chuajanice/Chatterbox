@@ -57,7 +57,8 @@ const groups = new Map();       // groupId -> { id, name, members:Set<userId>, c
 const groupHistory = new Map(); // groupId -> messages
 const rooms = new Map();        // roomId -> { id, name, createdBy, time }
 const roomHistory = new Map();  // roomId -> messages
-const files = new Map();        // fileId -> { id, name, type, size, path, channel, ownerId, time }
+const files = new Map();        // fileId -> { id, name, type, size, path, channel }
+const inlineFileTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const typing = new Map();       // channelId -> Map<userId, expiresAt>
 const callSessions = new Map(); // callId -> call metadata
 const callHistory = new Map();  // userId -> [callId]
@@ -119,13 +120,15 @@ function scheduleStateSave() {
   saveTimer.unref?.();
 }
 function flushStateSave() {
+  if (!saveAppState('chat_state_v1', serializeState())) return false;
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  saveAppState('chat_state_v1', serializeState());
+  return true;
 }
 process.on('SIGINT', () => { flushStateSave(); process.exit(0); });
 process.on('SIGTERM', () => { flushStateSave(); process.exit(0); });
 process.on('exit', () => { try { flushStateSave(); } catch {} });
 loadPersistedState();
+restoreFileIndex();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -368,14 +371,6 @@ function channelHistory(info) {
   return groupHistory.get(info.group.id);
 }
 
-function trimHistory(messages) {
-  if (messages.length <= MAX_HISTORY) return;
-  const removed = messages.splice(0, messages.length - MAX_HISTORY);
-  for (const message of removed) {
-    if (message.kind === 'file' && message.file?.id) deleteFileRecord(message.file.id);
-  }
-}
-
 function messageId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -495,9 +490,15 @@ function publishMessage(info, message) {
   const history = channelHistory(info);
   const startsConversation = info.type === 'dm' && history.length === 0;
   history.push(message);
-  trimHistory(history);
+  const trimmed = history.length > MAX_HISTORY ? history.shift() : null;
+  if (message.kind === 'file' && !flushStateSave()) {
+    history.pop();
+    if (trimmed) history.unshift(trimmed);
+    return null;
+  }
+  if (trimmed?.kind === 'file') deleteFileRecord(trimmed.file?.id);
   deliverToChannel(info, 'message', message);
-  scheduleStateSave();
+  if (message.kind !== 'file') scheduleStateSave();
   if (startsConversation) refreshConversationsFor(info.users);
   return message;
 }
@@ -550,6 +551,33 @@ function clearTypingForUser(userId) {
 }
 
 /* ---------- Stored files ---------- */
+
+function restoreFileIndex() {
+  const histories = [
+    ['general', generalHistory],
+    ...dmHistory,
+    ...Array.from(roomHistory, ([id, history]) => [`room:${id}`, history]),
+    ...Array.from(groupHistory, ([id, history]) => [`group:${id}`, history]),
+  ];
+  for (const [channel, history] of histories) {
+    for (const message of history) {
+      const file = message?.file;
+      if (message?.kind !== 'file' || message.deleted || typeof file?.id !== 'string' ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(file.id)) continue;
+      const filePath = path.join(filesDir, file.id);
+      const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size !== file.size) continue;
+      files.set(file.id, {
+        id: file.id,
+        name: cleanFilename(file.name),
+        type: inlineFileTypes.has(file.type) ? file.type : 'application/octet-stream',
+        size: stat.size,
+        path: filePath,
+        channel,
+      });
+    }
+  }
+}
 
 function deleteFileRecord(fileId) {
   const record = files.get(fileId);
@@ -642,8 +670,6 @@ async function receiveAuthorizedFile(req, res) {
   else if(header.toString('ascii',0,4)==='RIFF' && header.toString('ascii',8,12)==='WEBP') type='image/webp';
   const channel = channelIdFor(info);
   const file = { id: fileId, name: filename, type, size };
-  files.set(fileId, { ...file, path: filePath, channel, ownerId: userId, time: Date.now() });
-
   const message = {
     id: messageId(),
     userId,
@@ -657,7 +683,11 @@ async function receiveAuthorizedFile(req, res) {
     readBy: [],
   };
 
-  publishMessage(info, message);
+  files.set(fileId, { ...file, path: filePath, channel });
+  if (!publishMessage(info, message)) {
+    deleteFileRecord(fileId);
+    return send(res, 500, { error: 'Could not save the attachment.' });
+  }
   send(res, 200, { ok: true, message });
 }
 
@@ -679,8 +709,7 @@ function handleFileDownload(req, res, fileId) {
     return send(res, 403, { error: 'You are not part of this conversation' });
   }
 
-  const safePreviewTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-  const inline = url.searchParams.get('inline') === '1' && safePreviewTypes.has(record.type);
+  const inline = url.searchParams.get('inline') === '1' && inlineFileTypes.has(record.type);
   res.writeHead(200, {
     'Content-Type': record.type || 'application/octet-stream',
     'Content-Security-Policy': 'sandbox',
@@ -1922,10 +1951,15 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  const addresses = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
-    .map((iface) => iface.address);
+  let addresses = [];
+  try {
+    addresses = Object.values(os.networkInterfaces())
+      .flat()
+      .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
+      .map((iface) => iface.address);
+  } catch (error) {
+    console.warn('Could not list LAN addresses:', error.message);
+  }
 
   console.log(`Chatterbox is running${USE_HTTPS ? ' with HTTPS' : ''}. Open one of these on any device on the same network:\n`);
   console.log(`  On this machine:  ${scheme}://localhost:${PORT}`);

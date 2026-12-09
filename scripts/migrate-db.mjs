@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import {databasePath,verifiedBackup,migrate} from '../db-migrations.mjs';
+import {databasePath,verifiedBackup,migrate,SCHEMA_VERSION} from '../db-migrations.mjs';
 if(fs.existsSync(databasePath)) console.log('Verified backup:', await verifiedBackup());
 migrate();
-console.log('Database schema verified at version 3.');
+console.log(`Database schema verified at version ${SCHEMA_VERSION}: ${databasePath}`);

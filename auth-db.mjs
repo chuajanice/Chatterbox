@@ -1,11 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, randomBytes, createHash, scrypt as rawScrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { migrate } from './db-migrations.mjs';
-const sea = (() => { try { return process.getBuiltinModule?.('node:sea'); } catch { return null; } })();
-const appDir = sea?.isSea?.() ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(process.argv[1] || process.execPath));
+import fs from 'node:fs';
+import { databasePath, migrate, SCHEMA_VERSION } from './db-migrations.mjs';
 
 const rawHash = promisify(rawScrypt);
 let hashing = 0;
@@ -15,27 +12,21 @@ async function scrypt(password, salt, length, legacy = false) {
   try { return await rawHash(password, salt, length, {N: legacy ? 16384 : 131072, r:8, p:1, maxmem:160*1024*1024}); }
   finally { hashing--; }
 }
-const dbPath = path.resolve(process.env.CHATTERBOX_DB_PATH || path.join(appDir, 'chatterbox.sqlite'));
 function openDb() {
-  const d = new DatabaseSync(dbPath);
-  d.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
-  d.exec('CREATE TABLE IF NOT EXISTS schema_info(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
-  const version = d.prepare("SELECT MAX(version) AS version FROM schema_info").get().version || 0;
-  if (version === 3 || version === 4) {
-    d.exec(`CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`);
-    return d;
-  }
-  d.close();
-  if (version === 0) {
-    migrate(dbPath);
-    const d2 = new DatabaseSync(dbPath);
-    d2.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
-    const v2 = d2.prepare("SELECT MAX(version) AS version FROM schema_info").get().version || 0;
-    if (v2 < 3) { d2.close(); throw new Error('Database migration failed.'); }
-    d2.exec(`CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`);
-    return d2;
-  }
-  throw new Error('Database migration required: run "node scripts/migrate-db.mjs" before starting.');
+  if (!fs.existsSync(databasePath)) migrate(databasePath);
+
+  const db = new DatabaseSync(databasePath);
+  db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+  const version = hasTable.get('schema_info')
+    ? db.prepare('SELECT MAX(version) AS version FROM schema_info').get().version
+    : 0;
+  // Some version-3 databases already have app_state from a previous server startup.
+  if ((version === 3 || version === SCHEMA_VERSION) && hasTable.get('app_state')) return db;
+
+  db.close();
+  if (version > SCHEMA_VERSION) throw new Error('Unsupported future database schema');
+  throw new Error('Database migration required: run "npm run db:migrate" before starting.');
 }
 const db = openDb();
 
@@ -147,5 +138,11 @@ export function loadAppState(key) {
   try { const row = getState.get(key); return row ? JSON.parse(row.value) : null; } catch { return null; }
 }
 export function saveAppState(key, value) {
-  try { putState.run(key, JSON.stringify(value), Date.now()); } catch { /* best effort; keep serving */ }
+  try {
+    putState.run(key, JSON.stringify(value), Date.now());
+    return true;
+  } catch (error) {
+    console.error('Could not save Chatterbox chat state:', error.message);
+    return false;
+  }
 }

@@ -1,21 +1,28 @@
-# Chatterbox registration integration
-
-This workspace contains the reviewed integration. Do not replace files wholesale from the original ZIP.
+# Chatterbox setup and SQLite recovery
 
 ## Run
 
-1. Stop Chatterbox before schema changes.
-2. Run `npm.cmd test` (disposable databases).
-3. Run `npm.cmd run test:https` (requires OpenSSL; disposable TLS certificate).
-4. Run `npm.cmd run db:migrate`. Existing databases receive a verified adjacent backup before a transactional migration. Fresh installations are initialized here.
-5. Run `npm.cmd start` for loopback development or `npm.cmd run start:https` with trusted TLS configured for LAN use.
+Use Node.js 22.13 or newer. Open PowerShell in the Chatterbox folder and run `npm.cmd start`. For plain HTTP loopback development, set `$env:HTTPS = '0'` before starting and open `http://localhost:3000`. HTTP on a LAN address can check reachability at `/api/health`. Registration and login from a different device require trusted HTTPS.
 
-Normal startup requires schema version 2; it does not migrate. Register with Name, Username and Password only. No email, administrator approval, or device identifier is required.
+The server initializes an absent database. If a database already exists and the server reports that an upgrade is required, stop Chatterbox and run `npm.cmd run db:migrate`. The migration command verifies a backup before applying a versioned transaction.
 
-Accounts and seven-day sessions persist; messaging, groups, rooms, calls and attachments remain transient. Do not infer durable chat storage from the legacy chat tables in SQLite.
+If both the root and legacy `scripts` copies exist, choose the database you intend to use and keep both copies. For example, to select the root copy after checking that it contains your data:
+
+```powershell
+$env:CHATTERBOX_DB_PATH = (Resolve-Path '.\chatterbox.sqlite').Path
+```
+
+Run `npm.cmd test` for the migration, authentication, attachment restart, and group-call suites with disposable data. Run `npm.cmd run test:https` for the existing HTTPS suite, which requires OpenSSL.
 
 ## Backup and recovery
 
-`npm.cmd run db:backup` creates a consistent SQLite backup and checks integrity and row equality. Keep backups private and outside Git. Stop the server before recovery. Preserve the current database first, then restore the verified backup together with compatible source code. Restoring an older database discards later accounts/sessions; do not merge SQLite WAL files from different database copies.
+1. Stop Chatterbox. Run `npm.cmd run db:backup` and save the printed path. The command compares the backup’s rows against the source and checks integrity on both files.
+2. Copy the upload folder to a private backup location. The default folder is `uploads` in the app folder. If `CHATTERBOX_FILES_DIR` is set, back up that folder. For the default folder, this creates a separate copy from the project root:
 
-See IMPLEMENTATION_REPORT.md for this integration's specific backup and source snapshot paths. Never commit databases, keys, test data, or backups. No commit or push is authorized yet.
+   ```powershell
+   Copy-Item -LiteralPath '.\uploads' -Destination (Join-Path $env:USERPROFILE "Chatterbox-uploads-$(Get-Date -Format yyyyMMdd-HHmmss)") -Recurse
+   ```
+
+3. To recover, stop Chatterbox, preserve the current SQLite database and its companion WAL/SHM files together, and keep the current uploads separately. Copy the verified backup to a **new** filename and point `CHATTERBOX_DB_PATH` at it. Point `CHATTERBOX_FILES_DIR` at a working copy of the matching upload backup. Start with compatible source code and verify sign-in, chat history, and an attachment download before choosing which copy to keep using.
+
+Keep databases, backups, and uploads out of Git.

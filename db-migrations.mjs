@@ -1,9 +1,25 @@
 import { DatabaseSync, backup } from 'node:sqlite';
+import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import { fileURLToPath } from 'node:url';
+
 const sea = (() => { try { return process.getBuiltinModule?.('node:sea'); } catch { return null; } })();
-const appDir = sea?.isSea?.() ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(process.argv[1] || process.execPath));
-export const databasePath = path.resolve(process.env.CHATTERBOX_DB_PATH || path.join(appDir, 'chatterbox.sqlite'));
+const runningAsExe = Boolean(sea?.isSea?.());
+const appDir = runningAsExe ? path.dirname(process.execPath) : path.dirname(fileURLToPath(import.meta.url));
+export const SCHEMA_VERSION = 4;
+
+function resolveDatabasePath() {
+  if (process.env.CHATTERBOX_DB_PATH) return path.resolve(process.env.CHATTERBOX_DB_PATH);
+  const currentPath = path.join(appDir, 'chatterbox.sqlite');
+  if (runningAsExe) return currentPath;
+
+  const legacyPath = path.join(appDir, 'scripts', 'chatterbox.sqlite');
+  if (!fs.existsSync(legacyPath)) return currentPath;
+  if (!fs.existsSync(currentPath)) return legacyPath;
+  throw new Error(`Two Chatterbox databases found. Set CHATTERBOX_DB_PATH to the database you want to use: ${currentPath} or ${legacyPath}`);
+}
+
+export const databasePath = resolveDatabasePath();
 export function verify(db) {
   if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database integrity verification failed');
 }
@@ -30,7 +46,7 @@ export function migrate(file = databasePath) {
     db.exec('BEGIN IMMEDIATE');
     db.exec('CREATE TABLE IF NOT EXISTS schema_info(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
     const version=db.prepare('SELECT MAX(version) AS version FROM schema_info').get().version || 0;
-    if (version > 4) throw new Error('Unsupported future database schema');
+    if (version > SCHEMA_VERSION) throw new Error('Unsupported future database schema');
     if(version < 2) {
       db.exec(`CREATE TABLE IF NOT EXISTS users (
   user_id TEXT PRIMARY KEY,

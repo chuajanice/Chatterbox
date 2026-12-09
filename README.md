@@ -1,19 +1,16 @@
 # Chatterbox
 
-A local web chat for devices on the same network. Basic account registration, login, and session storage use SQLite via Node.js built-in `node:sqlite`; there are no npm runtime dependencies. **Node.js 22.13+ required.**
+A local web chat for devices on the same network. Accounts, sessions, and chat history use SQLite via Node.js built-in `node:sqlite`. The current server does not use the listed `mysql2` dependency. **Node.js 22.13+ required.**
 
 ## Run it
 
 ```powershell
-npm.cmd run db:migrate
 npm.cmd start
 ```
 
 If PowerShell blocks `npm.ps1` ("running scripts is disabled on this system"), use `npm.cmd start` or `node server.js`.
 
 When certificates already exist in `certs/`, `npm.cmd start` automatically uses HTTPS and accepts HTTP links on the same port. Set `HTTPS=0` explicitly only for HTTP development on this computer.
-
-*INSTALL MKCERT FIRST*
 
 The server binds to `0.0.0.0` and prints the addresses to open:
 
@@ -22,7 +19,7 @@ The server binds to `0.0.0.0` and prints the addresses to open:
   On the LAN:       https://192.168.1.23:3000
 ```
 
-Open `http://localhost:3000` to log in with your Username and Password. New visitors see **Log in to Chatterbox** first and can select **No account? Create one** to register with Name, Username and Password. For another device on the LAN, generate certificates once with `npm run cert` if they do not already exist, then run `npm start`. Use **Invite** in the sidebar to copy the address and share it.
+Open the printed localhost address to log in with your username and password. New visitors see **Log in to Chatterbox** first and can select **No account? Create one** to register with Name, Username and Password. For another device on the LAN, generate certificates once with `npm run cert` if they do not already exist, then run `npm start`. Use **Invite** in the sidebar to copy the address and share it.
 
 ## HTTPS for phone calls
 
@@ -101,7 +98,7 @@ The old `?server=` cross-origin server override is disabled in this authenticate
 - Calls use `POST /api/signal` for SDP and ICE signalling. The server records ended/declined/busy call history for the two participants.
 - Files stream to `POST /api/files` and download from `GET /api/files/:id` (add `?inline=1` for inline previews). Every message is delivered only to the conversation's participants.
 
-Accounts and sessions persist in SQLite, but chat state is still kept in memory, so history (last 300 messages per conversation), DMs, groups, rooms, and call history are lost when the server restarts. Uploaded files are stored in the OS temp folder and cleared on startup.
+SQLite stores accounts, sessions, rooms, groups, call history, and the last 300 messages per conversation. Attachments are stored in `uploads/` by default, or in the folder set by `CHATTERBOX_FILES_DIR`. On startup the server rebuilds its file index from saved messages and the files still on disk. Keep both the database and the upload folder when moving or backing up an installation.
 
 ## Notes
 
@@ -113,7 +110,9 @@ Accounts and sessions persist in SQLite, but chat state is still kept in memory,
 
 ## Registration and SQLite migration
 
-See [`COPY_INTO_VSCODE.md`](COPY_INTO_VSCODE.md) for the manual-copy steps, backup precautions, Node version requirements, and testing instructions. Run `npm.cmd run db:migrate` explicitly before first launch. This creates and verifies a backup when the database already exists, then applies a versioned transaction. Normal server startup never migrates the schema. Stop Chatterbox before migration.
+The server initializes a new database on first start. To upgrade an existing database, stop Chatterbox and run `npm.cmd run db:migrate`. The command verifies a backup of the existing database before applying the upgrade in a transaction.
+
+Startup, backup, and migration use the same database path. The default is `chatterbox.sqlite` in the app folder. If only the legacy `scripts/chatterbox.sqlite` exists, all three commands use it where it is. If both files exist, set `CHATTERBOX_DB_PATH` to the file you intend to use. Preserve both copies until you have identified which data each contains. See [backup and recovery instructions](COPY_INTO_VSCODE.md#backup-and-recovery).
 
 ## Verification and operating limits
 
@@ -121,6 +120,6 @@ See [`COPY_INTO_VSCODE.md`](COPY_INTO_VSCODE.md) for the manual-copy steps, back
 
 Group-call tests cover three-person signalling, private membership, CSRF, device ownership, capacity, ICE ordering, deterministic offer/answer roles, late joins, leaving, history, reconnects, screen-track replacement and media cleanup. For browser development, `node scripts/serve-group-call-check.mjs` prints a temporary loopback-only fixture URL. It uses the actual UI with two automatic peers and synthetic audio/video, without using real accounts, microphones or cameras; choose the fixture group and start either call mode. It reports received RTP streams in the console and closes after 15 minutes. This fixture is separate from normal Chatterbox access on port 3000.
 
-Sessions expire after seven days. HTTP authentication is allowed only from loopback for development; LAN APIs require direct HTTPS. The server rejects cross-origin requests and requires a CSRF token for authenticated mutations. Message, signalling, upload and connection budgets bound resource use. Limits are process-local and reset on restart. Chat remains transient; account/session persistence does not make chat history durable.
+Sessions expire after seven days. HTTP authentication is allowed only from loopback for development; LAN APIs require direct HTTPS. The server rejects cross-origin requests and requires a CSRF token for authenticated mutations. Message, signalling, upload and connection budgets bound resource use. Rate limits are process-local and reset on restart. Saved attachment counts and disk usage are rebuilt from the file index at startup.
 
-See `IMPLEMENTATION_REPORT.md` for the verified migration backup, results, limitations and rollback procedure.
+See `IMPLEMENTATION_REPORT.md` for historical registration integration results.
