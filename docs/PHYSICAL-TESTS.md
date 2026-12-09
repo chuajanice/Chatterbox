@@ -10,7 +10,7 @@ For each run, record the date, build or commit, phone models, Android and browse
 - [ ] **Phase 4 · browser call controls.** Open General, then a direct chat. Record where the voice/video buttons appear and what the phone reports about microphone/camera availability over LAN HTTP. Record browser restrictions separately from native-call results.
 - [ ] **Phase 5 · Android usability.** Send a message in portrait with the keyboard open. Verify that the composer and send button remain reachable. If the browser offers a home-screen shortcut, launch it and check the server address and sign-in session. Record when the shortcut is unavailable.
 - [ ] **Phase 6 · offline queue.** With an authenticated tab open, disconnect Wi-Fi, queue two different texts, then reconnect. Confirm both arrive once, in order, and the queued labels disappear. Repeat with the laptop server stopped and restarted. Check previously loaded conversations while offline.
-- [ ] **Phases 7–8 · install and permissions.** Install Chatterbox Direct v0.3. Launch it, try discovery with permission denied, then enable the permission and retry. The app should remain usable. Microphone access should be requested only when placing or accepting a call.
+- [ ] **Phases 7–8 · install and permissions.** Install Chatterbox Direct v0.4. Launch it, try discovery with permission denied, then enable the permission and retry. The app should remain usable. Microphone access should be requested only when placing or accepting a call.
 
 ## Two Wi-Fi Direct-capable Android phones
 
@@ -34,7 +34,7 @@ Use the same APK version on both. Turn off mobile data, stop the laptop server a
 
 - [ ] **Private access.** Download a private test attachment as its recipient. Open the same URL signed out, then as an unrelated test account. Both must be denied. Log out and confirm the previous private chat is absent when switching accounts on the same phone.
 - [ ] **Backup and recovery on your Windows installation.** Follow the [isolated restore drill](PHASE-10-DEMO.md#sqlite-backup-and-recovery-on-windows). Use a fresh folder and the matching upload copy. Verify login, a known DM, attachment contents and outsider denial. Return to the original settings afterward.
-- [ ] **Release installation.** Verify the v0.3 APK hash against the [demo guide](PHASE-10-DEMO.md), install on the phone and confirm it opens. Record Android version and permission behavior.
+- [ ] **Release installation.** Verify the v0.4 APK hash against the [demo guide](PHASE-10-DEMO.md), install on the phone and confirm it opens. Record Android version and permission behavior. Check the light and dark theme, keyboard clearance, large text, message alignment and call controls in portrait and landscape.
 - [ ] **Final presentation.** Rehearse the one-phone demonstration and record pass, fail or deferred for each scenario. With a second Android phone available, complete the direct and cross-network voice sections above. If demonstrating group browser calls, separately record participant count, supported browser origins, join/leave behavior and audible media.
 
 | Date / build | Devices and networks | Check | Pass / fail / deferred | Observation or error |

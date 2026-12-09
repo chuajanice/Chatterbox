@@ -9,8 +9,8 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-    <application android:label="Chatterbox Direct" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light">
-        <activity android:name=".DirectActivity" android:exported="true">
+    <application android:label="Chatterbox Direct" android:icon="@drawable/chatterbox" android:allowBackup="false" android:theme="@style/DirectTheme">
+        <activity android:name=".DirectActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

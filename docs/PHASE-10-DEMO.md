@@ -10,9 +10,9 @@
 
 ## Android installation and two-phone demonstration
 
-Download the [v0.3 APK](../android-direct/demo/chatterbox-direct.apk) on each compatible Android 6+ phone. Open the downloaded APK and, if Android prompts, permit the downloading app to install it. Revoke that install permission afterward if it was enabled for the demo. If v0.1 causes a signing conflict, uninstall that earlier Android demo before installing v0.3. Windows can compare the download with the checked build using `Get-FileHash .\chatterbox-direct.apk -Algorithm SHA256`.
+Download the [v0.4 APK](../android-direct/demo/chatterbox-direct.apk) on each compatible Android 6+ phone. Open the downloaded APK and, if Android prompts, permit the downloading app to install it. Revoke that install permission afterward if it was enabled for the demo. If v0.1 causes a signing conflict, uninstall that earlier Android demo before installing v0.4. Windows can compare the download with the checked build using `Get-FileHash .\chatterbox-direct.apk -Algorithm SHA256`.
 
-**APK SHA-256:** `abd0e8f26f2c004790fbf5ece362134a7f929d0da9068b7aeac2e9d010c6195f`
+**APK SHA-256:** `feacc41e552eb5afcbce965f29a716b97fd9e4d5aba39b2ccafa7d853bf88e34`
 
 Use [Wi-Fi Direct pairing](PHASE-7-DIRECT.md), then exchange texts and place a voice call. Grant the microphone permission when calling or accepting. For the final cross-network call, enable Internet via Tailscale on both phones. Record microphone, speaker, disconnect and reconnect behavior. The native app supports one-to-one voice. Its chat transcript is temporary.
 

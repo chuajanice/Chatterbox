@@ -110,7 +110,7 @@ Two nearby Android phones can try an independent Wi-Fi Direct text session using
 
 ### Offline voice on Android (Phase 8)
 
-Install [Chatterbox Direct v0.3](android-direct/demo/chatterbox-direct.apk) on both phones, pair them and open direct chat. Tap **Voice call**, allow microphone access and have the other person tap **Accept**. Either phone can end the call. Keep both apps in the foreground. Voice uses 16 kHz mono PCM over the paired Wi-Fi Direct socket and requires no central server. The app ends unanswered invitations after 30 seconds and ends an active call after roughly eight seconds without incoming audio.
+Install [Chatterbox Direct v0.4](android-direct/demo/chatterbox-direct.apk) on both phones, pair them and open direct chat. Tap **Voice call**, allow microphone access and have the other person tap **Accept**. Either phone can end the call. Keep both apps in the foreground. Voice uses 16 kHz mono PCM over the paired Wi-Fi Direct socket and requires no central server. The app ends unanswered invitations after 30 seconds and ends an active call after roughly eight seconds without incoming audio.
 
 Both phones need v0.2 or newer because the wire protocol now distinguishes chat, call controls and audio. This demo uses a different signing key from v0.1. If Android refuses the update, uninstall the earlier **Chatterbox Direct** demo, then install the current APK. The web app and laptop data are separate from the Android demo.
 
@@ -118,7 +118,7 @@ The local automated checks cover call transitions, stale invitations and bidirec
 
 ### Private internet mode (Phase 9)
 
-For web chat across different networks, connect the laptop and phone to the same Tailscale network and run `npm run start:private` on the laptop. Android v0.3 also offers **Internet via Tailscale** for two-phone text and voice. [Setup, costs and test steps](docs/PHASE-9-INTERNET.md)
+For web chat across different networks, connect the laptop and phone to the same Tailscale network and run `npm run start:private` on the laptop. Android v0.4 also offers **Internet via Tailscale** for two-phone text and voice. [Setup, costs and test steps](docs/PHASE-9-INTERNET.md)
 
 ### Final demonstration and physical tests
 

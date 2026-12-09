@@ -1,0 +1,11 @@
+<resources>
+    <color name="background">#eef1f8</color>
+    <color name="panel">#ffffff</color>
+    <color name="surface">#eaeefa</color>
+    <color name="ink">#101728</color>
+    <color name="muted">#57627a</color>
+    <color name="accent">#4f6ef7</color>
+    <color name="border">#d4dbea</color>
+    <color name="online">#267254</color>
+    <color name="danger">#a62c4b</color>
+</resources>

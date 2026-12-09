@@ -12,7 +12,7 @@ For a personal student demo, Tailscale provides an encrypted network between enr
 
 ## Two Android phones — voice and temporary text
 
-Install the current [v0.3 APK](../android-direct/demo/chatterbox-direct.apk) and connect Tailscale on both phones. Permit inbound connections on the host, keep the app included in the Android VPN, and allow peer access to TCP 39841 in your tailnet policy.
+Install the current [v0.4 APK](../android-direct/demo/chatterbox-direct.apk) and connect Tailscale on both phones. Permit inbound connections on the host, keep the app included in the Android VPN, and allow peer access to TCP 39841 in your tailnet policy.
 
 1. Switch on **Internet via Tailscale** in Chatterbox Direct on both phones.
 2. One phone taps **Host internet chat** and gives its displayed address and fresh six-digit code to the intended peer.
