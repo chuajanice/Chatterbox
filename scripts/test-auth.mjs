@@ -38,7 +38,7 @@ async function startServer() {
   serverError = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, CHATTERBOX_STORAGE: mysqlTest ? 'mysql' : 'sqlite', HTTPS:'0', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath, CHATTERBOX_FILES_DIR: uploads },
+    env: { ...process.env, CHATTERBOX_STORAGE: mysqlTest ? 'mysql' : 'sqlite', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath, CHATTERBOX_FILES_DIR: uploads },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (buf) => { serverError += String(buf); });
@@ -160,8 +160,8 @@ async function main() {
       assert.ok([400,413].includes(r.status), 'malformed or oversized JSON rejected');
     }
     r=await api('/api/auth/register',{method:'POST',body:{name:'',username:'bad!',password:'short'}});assert.equal(r.status,400);
-    const cross=await fetch(base+'/api/messages',{method:'POST',headers:{Origin:'https://evil.invalid','Content-Type':'application/json',Cookie:alice.cookie,'X-CSRF-Token':alice.csrf},body:'{}'});assert.equal(cross.status,403);
-    assert.equal((await fetch(base+'/api/auth/session',{headers:{Origin:'https://evil.invalid',Cookie:alice.cookie}})).status,403,'session probe remains same-origin');
+    const cross=await fetch(base+'/api/messages',{method:'POST',headers:{Origin:'http://other.invalid','Content-Type':'application/json',Cookie:alice.cookie,'X-CSRF-Token':alice.csrf},body:'{}'});assert.equal(cross.status,403);
+    assert.equal((await fetch(base+'/api/auth/session',{headers:{Origin:'http://other.invalid',Cookie:alice.cookie}})).status,403,'session probe remains same-origin');
     assert.match((await post('/api/auth/login',alice,{username:'alice',password:'correct-horse-123'})).headers.get('set-cookie'),/HttpOnly; SameSite=Lax/);
     const dm='dm:'+ [alice.user.id,bob.user.id].sort().join(':');
     r=await post('/api/messages',alice,{channel:dm,text:'Private DM'});assert.equal(r.status,200);
@@ -395,9 +395,7 @@ async function main() {
     }
     const malformed = createAuthClient(async () => new Response('not JSON'));
     await assert.rejects(malformed.session(), /Unexpected sign-in response/);
-    const insecure = createAuthClient(async () => new Response(JSON.stringify({error:'Use HTTPS to register or log in from another device on the LAN.'}),{status:426}));
-    await assert.rejects(insecure.session(), error => error.status===426 && /Use HTTPS/.test(error.message));
-    console.log('PASS: browser auth client, normalized form fields, public session probe, registration cookie, restore, logout/login, duplicate username, connection/timeout/HTTPS errors');
+    console.log('PASS: browser auth client, normalized form fields, public session probe, registration cookie, restore, logout/login, duplicate username, connection and timeout errors');
   } finally {
     await stopServer();
     rmSync(temp, { recursive: true, force: true });

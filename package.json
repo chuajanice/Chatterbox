@@ -6,13 +6,10 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "start:https": "node scripts/https.mjs",
-    "cert": "node scripts/generate-cert.mjs",
     "check": "node --check server.js && node --check auth-db.mjs && node --check db-migrations.mjs && node --check public/app.js && node --check sqlite-store.mjs && node --check mysql-connection.mjs && node --check mysql-store.mjs && node --check mysql-chat-state.mjs && node --check scripts/import-sqlite-to-mysql.mjs",
     "test": "node scripts/test-migration.mjs && node scripts/test-auth.mjs && node scripts/test-group-calls.mjs",
     "db:backup": "node scripts/backup-db.mjs",
     "db:migrate": "node scripts/migrate-db.mjs",
-    "test:https": "node scripts/test-https.mjs",
     "db:import:mysql": "node scripts/import-sqlite-to-mysql.mjs",
     "test:mysql": "node scripts/test-mysql.mjs"
   },

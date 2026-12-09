@@ -2,7 +2,7 @@
 
 ## Run
 
-Use Node.js 22.13 or newer. Open PowerShell in the Chatterbox folder and run `npm.cmd start`. For plain HTTP loopback development, set `$env:HTTPS = '0'` before starting and open `http://localhost:3000`. HTTP on a LAN address can check reachability at `/api/health`. Registration and login from a different device require trusted HTTPS.
+Use Node.js 22.13 or newer. Open PowerShell in the Chatterbox folder and run `npm.cmd start`. Open the printed HTTP address on your laptop or phone.
 
 The server initializes an absent database. If a database already exists and the server reports that an upgrade is required, stop Chatterbox and run `npm.cmd run db:migrate`. The migration command verifies a backup before applying a versioned transaction.
 

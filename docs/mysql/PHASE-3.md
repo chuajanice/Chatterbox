@@ -39,11 +39,10 @@ Use the MySQL server’s trusted RSA **public** authentication key. In a default
    ```powershell
    npm.cmd run db:import:mysql -- --sqlite "$sqliteBackup" --uploads "$uploadCopy" --target "$env:CHATTERBOX_MYSQL_DATABASE" --apply
    $env:CHATTERBOX_STORAGE = 'mysql'
-   $env:HTTPS = '0'
    npm.cmd start
    ```
 
-5. Open `http://localhost:3000`. Sign in with a migrated account, check chat history and private attachment access, then restart and repeat. The existing local-network and HTTPS behavior remains in place.
+5. Open `http://localhost:3000`. Sign in with a migrated account, check chat history and private attachment access, then restart and repeat.
 
 Use a separate verified snapshot and an approved cutover window before selecting a live MySQL schema. The application has no automatic import at startup.
 
@@ -57,4 +56,4 @@ To switch a terminal back to SQLite, stop Chatterbox, set `CHATTERBOX_STORAGE=sq
 
 GitHub Actions creates a separate MySQL 8.0 service. It exercises the schema constraints, imports disposable SQLite data, checks original backup and file hashes, drives the web application through registration and login, verifies history and files after restart, and restores a MySQL dump in another disposable schema. The SQLite suites run independently. View the current run on the [repository Actions page](https://github.com/chuajanice/Chatterbox/actions).
 
-The application still holds its live chat projection in memory and writes durable changes to the normalized MySQL tables. A failed chat transaction stops the MySQL process before it can acknowledge the write as saved. Active calls and connected clients must reconnect after a restart. The database change does not implement Android sync, alter HTTPS, or verify physical LAN performance.
+The application still holds its live chat projection in memory and writes durable changes to the normalized MySQL tables. A failed chat transaction stops the MySQL process before it can acknowledge the write as saved. Active calls and connected clients must reconnect after a restart. The database change does not implement Android sync, or verify physical LAN performance.

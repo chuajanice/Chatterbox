@@ -12,7 +12,6 @@ import {
   initializeStorage, closeStorage, usingMysql, validateSession,
 } from './auth-db.mjs';
 import { fileURLToPath } from 'node:url';
-import { createSinglePortHttpsServer } from './single-port-https.mjs';
 import { GroupCalls } from './group-calls.mjs';
 
 const sea = (() => { try { return process.getBuiltinModule?.('node:sea'); } catch { return null; } })();
@@ -39,16 +38,6 @@ const STUN_MAGIC_COOKIE = 0x2112a442;
 const appDir = isSea ? path.dirname(process.execPath) : (typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url)));
 const publicDir = path.join(appDir, 'public');
 const filesDir = process.env.CHATTERBOX_FILES_DIR ? path.resolve(process.env.CHATTERBOX_FILES_DIR) : path.join(appDir, 'uploads');
-const tlsCertPath = path.resolve(process.env.TLS_CERT || path.join(appDir, 'certs', 'cert.pem'));
-const tlsKeyPath = path.resolve(process.env.TLS_KEY || path.join(appDir, 'certs', 'key.pem'));
-// A normal npm start reuses existing certificates without an extra HTTPS step.
-// HTTPS=0 remains an explicit opt-out for loopback development and HTTP tests.
-const httpsSetting = String(process.env.HTTPS || '').trim().toLowerCase();
-const USE_HTTPS = httpsSetting
-  ? httpsSetting === '1' || httpsSetting === 'true'
-  : fs.existsSync(tlsCertPath) && fs.existsSync(tlsKeyPath);
-const scheme = USE_HTTPS ? 'https' : 'http';
-
 fs.mkdirSync(filesDir, { recursive: true });
 const clients = new Map();      // connectionId -> { res, userId, name }
 const knownUsers = new Map();   // userId -> name
@@ -206,7 +195,6 @@ function securityHeaders(extra = {}) {
     'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    ...(USE_HTTPS ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
     ...extra,
   };
 }
@@ -793,10 +781,9 @@ function serveStatic(req, res, pathname) {
     'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    ...(USE_HTTPS ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
   };
   if (relative === 'index.html' || ext === '.html') {
-    headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https: wss: ws:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
+    headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
   }
   if (isSea) {
     try {
@@ -1740,14 +1727,7 @@ function noteLoginFailure(username) {
 function clearLoginFailures(username) { accountLoginFailures.delete(username); }
 function clearLoginAttempts() { /* Keep the IP budget across successful logins. */ }
 function sessionCookie(req, token, maxAge) {
-  const secure = req.socket.encrypted ? '; Secure' : '';
-  return `cb_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`;
-}
-function requireSecureLogin(req, res) {
-  const ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (req.socket.encrypted || ip === '127.0.0.1' || ip === '::1') return true;
-  send(res, 426, { error: 'Use HTTPS to register or log in from another device on the LAN.' });
-  return false;
+  return `cb_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
 async function sessionResponse(req, res, user) {
   const session = await createSession(user);
@@ -1758,7 +1738,6 @@ async function sessionResponse(req, res, user) {
   });
 }
 async function handleRegister(req, res) {
-  if (!requireSecureLogin(req, res)) return;
   if (!rateLimit(req, 'register', 10, 60 * 60 * 1000)) return send(res, 429, { error: 'Too many registrations. Try again later.' });
   const { body, error } = await readBodyOrFail(req, res);
   if (error) return;
@@ -1776,7 +1755,6 @@ async function handleRegister(req, res) {
   }
 }
 async function handleLogin(req, res) {
-  if (!requireSecureLogin(req, res)) return;
   if (!rateLimit(req, 'login', 7, 15 * 60 * 1000)) return send(res, 429, { error: 'Too many login attempts. Try again later.' });
   const { body, error } = await readBodyOrFail(req, res);
   if (error) return;
@@ -1847,7 +1825,7 @@ async function requestHandler(req, res) {
   try { pathname = new URL(req.url, 'http://localhost').pathname; } catch { return send(res,400,{error:'Invalid request URL'}); }
   if (pathname.startsWith('/api/') && req.method==='POST' && pathname!=='/api/files' && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(res,415,{error:'Expected application/json'});
   const origin = req.headers.origin;
-  if (origin && origin !== `${scheme}://${req.headers.host}`) {
+  if (origin && origin !== `http://${req.headers.host}`) {
     return send(res, 403, { error: 'Cross-origin requests are not allowed.' });
   }
   if (req.method === 'OPTIONS') return send(res, 405, { error: 'Cross-origin requests are not supported.' });
@@ -1858,7 +1836,6 @@ async function requestHandler(req, res) {
   }
   // A signed-out visitor is a normal state, not a failed protected request.
   if (req.method === 'GET' && pathname === '/api/auth/session') {
-    if (!requireSecureLogin(req, res)) return;
     const session = await authenticateRequest(req);
     return send(res, 200, {
       user: session ? { id: session.id, name: session.name, username: session.username } : null,
@@ -1868,7 +1845,6 @@ async function requestHandler(req, res) {
   if (pathname === '/events' || pathname.startsWith('/api/')) {
     req.auth = await authenticateRequest(req);
     if (!req.auth) return send(res, 401, { error: 'Please log in.' });
-    if (!requireSecureLogin(req,res)) return;
     const signalling = pathname === '/api/signal' || pathname === '/api/group-calls/signal';
     const limit = pathname === '/api/files' ? 20 : signalling ? 600 : 240;
     if(!rateLimit(req, pathname === '/api/files' ? 'files' : signalling ? 'signals' : 'api',limit,60000)) return send(res,429,{error:'Too many requests. Try again shortly.'}, {'Retry-After':'60'});
@@ -1970,21 +1946,7 @@ function safeRequestHandler(req, res) {
   });
 }
 
-let server;
-const requestOptions = { requestTimeout: 30000, headersTimeout: 15000 };
-if (USE_HTTPS) {
-  try {
-    server = createSinglePortHttpsServer(
-      { ...requestOptions, cert: fs.readFileSync(tlsCertPath), key: fs.readFileSync(tlsKeyPath), handshakeTimeout: 15000 },
-      safeRequestHandler,
-    );
-  } catch (error) {
-    console.error(`Could not start HTTPS. Missing or unreadable TLS certificate/key.\n  cert: ${tlsCertPath}\n  key:  ${tlsKeyPath}\n${error.message}`);
-    process.exit(1);
-  }
-} else {
-  server = http.createServer(requestOptions, safeRequestHandler);
-}
+const server = http.createServer({ requestTimeout: 30000, headersTimeout: 15000 }, safeRequestHandler);
 
 setInterval(async () => {
   if (stopping) return;
@@ -2039,14 +2001,9 @@ async function startServer() {
       console.warn('Could not list LAN addresses:', error.message);
     }
 
-    console.log(`Chatterbox is running${USE_HTTPS ? ' with HTTPS' : ''}. Open one of these on any device on the same network:\n`);
-    console.log(`  On this machine:  ${scheme}://localhost:${PORT}`);
-    for (const address of addresses) console.log(`  On the LAN:       ${scheme}://${address}:${PORT}`);
-    if (USE_HTTPS) {
-      console.log(`\n  HTTP links also open Chatterbox automatically: http://<LAN-IP>:${PORT} redirects to HTTPS on this same port.`);
-      console.log('  The certificate is self-signed unless you supplied your own. Your browser must trust it.');
-    }
-    else console.log('\n  LAN registration and login require HTTPS. Run "npm run start:https" and open its HTTPS address.');
+    console.log(`Chatterbox is running. Open one of these on any device on the same network:\n`);
+    console.log(`  On this machine:  http://localhost:${PORT}`);
+    for (const address of addresses) console.log(`  On the LAN:       http://${address}:${PORT}`);
     if (addresses.length === 0) console.log('  No LAN address found — check your network connection.');
     console.log('\nPress Ctrl+C to stop.');
   });

@@ -86,12 +86,16 @@ async function start() {
   await once(socket, 'listening');
   const { port } = socket.address();
   await new Promise((resolve) => socket.close(resolve));
-  base = `http://127.0.0.1:${port}`;
+  const lanTest = process.env.CHATTERBOX_TEST_LAN === '1';
+  const address = lanTest ? Object.values(os.networkInterfaces()).flat().find(
+    (iface) => iface?.family === 'IPv4' && !iface.internal)?.address : '127.0.0.1';
+  assert.ok(address, 'LAN test requires a non-loopback IPv4 address');
+  base = `http://${address}:${port}`;
   childErrors = '';
   child = spawn(process.execPath, ['server.js'], {
     env: {
       ...process.env, CHATTERBOX_STORAGE: 'mysql', CHATTERBOX_DB_PATH: path.join(temp, 'must-not-create.sqlite'),
-      CHATTERBOX_FILES_DIR: demoUploads, CHATTERBOX_HOST: '127.0.0.1', HTTPS: '0', STUN_PORT: '0', PORT: String(port),
+      CHATTERBOX_FILES_DIR: demoUploads, CHATTERBOX_HOST: address, STUN_PORT: '0', PORT: String(port),
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });

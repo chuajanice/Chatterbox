@@ -2210,7 +2210,7 @@ async function startGroupCall(conversation, withVideo, snapshot = conversation.c
     else { call.minimized = false; renderCallUi(); return; }
   } else if (call) { toast('Leave your current call first', 'error'); return; }
   if (!connectionId || !navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
-    toast('Connect using HTTPS and allow microphone/camera access to call', 'error'); return;
+    toast('This browser cannot access the microphone or camera at this address', 'error'); return;
   }
   clearRingTimeout();
   const current = call = {
@@ -2565,7 +2565,7 @@ async function startCall(withVideo) {
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
-    toast('Calls need HTTPS on this device (open via localhost or an HTTPS address)', 'error');
+    toast('This browser cannot access the microphone or camera at this address', 'error');
     return;
   }
   const peer = users.find((user) => user.id === conversation.peerId);

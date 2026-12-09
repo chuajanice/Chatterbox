@@ -13,7 +13,6 @@ $env:CHATTERBOX_DB_PATH = Join-Path $lanTest 'test.sqlite'
 $env:CHATTERBOX_FILES_DIR = Join-Path $lanTest 'uploads'
 $env:CHATTERBOX_HOST = '0.0.0.0'
 $env:PORT = '3000'
-$env:HTTPS = '0'
 npm.cmd start
 ```
 
@@ -31,7 +30,7 @@ The expected listening address is `0.0.0.0`. If the devices are on guest Wi-Fi, 
 
 ## 2. Verify accounts, chat and voice
 
-The phone can check reachability over HTTP. Chatterbox requires HTTPS for LAN sign-in, and the phone browser needs a secure origin and microphone permission for a voice call. If trusted certificates already cover the laptop’s current IP on both devices, stop the HTTP instance with Ctrl+C, set `$env:HTTPS = '1'`, and run `npm.cmd start` again. Use the printed HTTPS addresses. If trusted HTTPS is deferred, record the HTTP result and leave the following checks pending.
+Open the same HTTP address without /api/health to register or log in. Phone browsers normally restrict microphone access on plain HTTP LAN addresses. Record any unavailable microphone separately from the chat results.
 
 | Check | Pass condition |
 | --- | --- |

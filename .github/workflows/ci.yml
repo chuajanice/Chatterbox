@@ -53,7 +53,7 @@ jobs:
           CHATTERBOX_MYSQL_PASSWORD: chatterbox-ci-user
         run: |
           export CHATTERBOX_MYSQL_SERVER_PUBLIC_KEY="$RUNNER_TEMP/chatterbox-mysql-public.pem"
-          npm run test:mysql
+          CHATTERBOX_TEST_LAN=1 npm run test:mysql
           CHATTERBOX_TEST_MYSQL=1 node scripts/test-auth.mjs
       - name: Restore a MySQL backup in a second disposable database
         env:
