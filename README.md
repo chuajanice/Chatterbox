@@ -119,3 +119,7 @@ The local automated checks cover call transitions, stale invitations and bidirec
 ### Private internet mode (Phase 9)
 
 For web chat across different networks, connect the laptop and phone to the same Tailscale network and run `npm run start:private` on the laptop. Android v0.3 also offers **Internet via Tailscale** for two-phone text and voice. [Setup, costs and test steps](docs/PHASE-9-INTERNET.md)
+
+### Final demonstration and physical tests
+
+Use the [Phase 10 demo and recovery guide](docs/PHASE-10-DEMO.md) for Windows LAN setup, Android installation and a demonstration with one phone. The [final physical checklist](docs/PHYSICAL-TESTS.md) tracks the remaining hardware tests through Phase 10.

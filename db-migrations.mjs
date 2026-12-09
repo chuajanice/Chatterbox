@@ -28,13 +28,19 @@ export function snapshot(db) {
 export async function verifiedBackup(file = resolveDatabasePath()) {
   const source = new DatabaseSync(file, {readOnly:true});
   const destination = file + '.backup-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.sqlite';
+  let created = false;
   try {
     verify(source);
+    fs.closeSync(fs.openSync(destination, 'wx', 0o600));
+    created = true;
     await backup(source, destination);
     const copy = new DatabaseSync(destination, {readOnly:true});
     try { verify(copy); if (JSON.stringify(snapshot(source)) !== JSON.stringify(snapshot(copy))) throw new Error('Backup contents differ'); }
     finally { copy.close(); }
     return destination;
+  } catch (error) {
+    if (created) fs.rmSync(destination, { force: true });
+    throw error;
   } finally { source.close(); }
 }
 export function migrate(file = resolveDatabasePath()) {

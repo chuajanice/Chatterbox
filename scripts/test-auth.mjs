@@ -1,8 +1,8 @@
 import {DatabaseSync} from 'node:sqlite';
-import { migrate } from '../db-migrations.mjs';
+import { migrate, verifiedBackup } from '../db-migrations.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -33,13 +33,13 @@ function getPort() {
 }
 let base;
 let serverError = '';
-async function startServer() {
+async function startServer(database = dbPath, fileDirectory = uploads) {
   const port = await getPort();
   base = `http://127.0.0.1:${port}`;
   serverError = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, CHATTERBOX_STORAGE: mysqlTest ? 'mysql' : 'sqlite', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath, CHATTERBOX_FILES_DIR: uploads },
+    env: { ...process.env, CHATTERBOX_STORAGE: mysqlTest ? 'mysql' : 'sqlite', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: database, CHATTERBOX_FILES_DIR: fileDirectory },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (buf) => { serverError += String(buf); });
@@ -358,7 +358,22 @@ async function main() {
     r = await api('/api/auth/login', { method: 'POST', body: { username: 'alice', password: 'wrongpassword' } });
     assert.equal(r.status, 401, 'bad password rejected');
     await stopServer();
-    await startServer();
+    if (mysqlTest) {
+      await startServer();
+    } else {
+      const backupFile = await verifiedBackup(dbPath);
+      const restored = path.join(temp, 'recovery');
+      mkdirSync(restored);
+      const recoveredDb = path.join(restored, 'recovered.sqlite');
+      const recoveredUploads = path.join(restored, 'uploads');
+      copyFileSync(backupFile, recoveredDb);
+      cpSync(uploads, recoveredUploads, { recursive: true });
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(backupFile).mode & 0o077, 0);
+        assert.equal(statSync(path.join(uploads, upload.data.message.file.id)).mode & 0o077, 0);
+      }
+      await startServer(recoveredDb, recoveredUploads);
+    }
     const restoredHistory = await api('/api/export?channel=' + encodeURIComponent(dm), { cookie: bob.cookie });
     const replay = await post('/api/messages', alice, queued);
     assert.equal(replay.data.message.id, attempts[0].data.message.id);
@@ -383,6 +398,11 @@ async function main() {
     const removed = await post('/api/messages/delete', alice, { channel: dm, messageId: upload.data.message.id });
     assert.equal(removed.status, 200);
     assert.equal((await api(fileRoute, { cookie: bob.cookie })).status, 404);
+    if (!mysqlTest) {
+      assert.ok(statSync(path.join(uploads, upload.data.message.file.id)).isFile(),
+        'deleting the restored attachment leaves the source upload intact');
+      console.log('PASS: recovered SQLite backup and independent uploads, private history, authorized file bytes and outsider denial');
+    }
     console.log('PASS: chat and attachments survive restart with private access checks and deletion');
     assert.equal((await api('/api/friends',{cookie:alice.cookie})).data.friends[0].id,bob.user.id,'friendships survive restart');
     assert.deepEqual((await auth.session()).user, alice.user, 'client session restore survives a server restart');

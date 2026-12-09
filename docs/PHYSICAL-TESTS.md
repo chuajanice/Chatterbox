@@ -1,6 +1,6 @@
 # Physical tests to complete after Phase 10
 
-Updated through Phase 9. No hardware results are required now. Registration, sign-in and sending messages were previously confirmed by the project owner. The device and browser for those checks were unspecified. All boxes below are pending. Append the final Phase 10 checks when implemented.
+Final checklist through Phase 10. Run these when the devices are available. Registration, sign-in and sending messages were previously confirmed by the project owner. The device and browser for those checks were unspecified. All boxes below are pending.
 
 For each run, record the date, build or commit, phone models, Android and browser versions, network setup, result and the first unexpected screen or error. Use test accounts and a disposable attachment.
 
@@ -30,6 +30,13 @@ Use the same APK version on both. Turn off mobile data, stop the laptop server a
 - [ ] **Two Android phones · internet voice.** Connect each phone to a different uplink. In Internet via Tailscale mode host and join, check incorrect code handling, exchange text, then accept a voice call. Confirm audio in both directions, end, and reverse roles. Record delay and dropouts.
 - [ ] **Native reconnect.** Drop the VPN during a call, observe the timeout or disconnect on both phones, reconnect the VPN and start a fresh session. Turn off internet mode and repeat Wi-Fi Direct pairing locally.
 
-## Later phases
+## Phase 10 · final acceptance with one phone and the laptop
 
-Phase 10 is pending. Extend this checklist with its final device and deployment requirements before handoff.
+- [ ] **Private access.** Download a private test attachment as its recipient. Open the same URL signed out, then as an unrelated test account. Both must be denied. Log out and confirm the previous private chat is absent when switching accounts on the same phone.
+- [ ] **Backup and recovery on your Windows installation.** Follow the [isolated restore drill](PHASE-10-DEMO.md#sqlite-backup-and-recovery-on-windows). Use a fresh folder and the matching upload copy. Verify login, a known DM, attachment contents and outsider denial. Return to the original settings afterward.
+- [ ] **Release installation.** Verify the v0.3 APK hash against the [demo guide](PHASE-10-DEMO.md), install on the phone and confirm it opens. Record Android version and permission behavior.
+- [ ] **Final presentation.** Rehearse the one-phone demonstration and record pass, fail or deferred for each scenario. With a second Android phone available, complete the direct and cross-network voice sections above. If demonstrating group browser calls, separately record participant count, supported browser origins, join/leave behavior and audible media.
+
+| Date / build | Devices and networks | Check | Pass / fail / deferred | Observation or error |
+| --- | --- | --- | --- | --- |
+| | | | | |

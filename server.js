@@ -621,7 +621,7 @@ function deleteFileRecord(fileId, keepBytes = false) {
 
 function receiveFile(req, filePath) {
   return new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(filePath);
+    const out = fs.createWriteStream(filePath, { mode: 0o600 });
     let size = 0;
     let settled = false;
 
