@@ -1,13 +1,20 @@
+import fs from 'node:fs';
 import mysql from 'mysql2/promise';
 
 export function mysqlConfig(database = process.env.CHATTERBOX_MYSQL_DATABASE) {
+  const host = process.env.CHATTERBOX_MYSQL_HOST || '127.0.0.1';
+  const ca = process.env.CHATTERBOX_MYSQL_CA;
+  const publicKey = process.env.CHATTERBOX_MYSQL_SERVER_PUBLIC_KEY;
+  if (!ca && !['localhost', '127.0.0.1', '::1'].includes(host)) {
+    throw new Error('Configure CHATTERBOX_MYSQL_CA for a MySQL connection outside loopback.');
+  }
   const port = Number(process.env.CHATTERBOX_MYSQL_PORT || 3306);
   if (!database || !process.env.CHATTERBOX_MYSQL_USER) {
     throw new Error('Set CHATTERBOX_MYSQL_DATABASE and CHATTERBOX_MYSQL_USER before connecting.');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid CHATTERBOX_MYSQL_PORT');
   return {
-    host: process.env.CHATTERBOX_MYSQL_HOST || '127.0.0.1',
+    host,
     port,
     user: process.env.CHATTERBOX_MYSQL_USER,
     password: process.env.CHATTERBOX_MYSQL_PASSWORD,
@@ -18,6 +25,8 @@ export function mysqlConfig(database = process.env.CHATTERBOX_MYSQL_DATABASE) {
     supportBigNumbers: true,
     bigNumberStrings: true,
     connectTimeout: 5000,
+    ...(ca && { ssl: { ca: fs.readFileSync(ca), rejectUnauthorized: true, verifyIdentity: true } }),
+    ...(publicKey && { serverPublicKey: fs.readFileSync(publicKey) }),
   };
 }
 

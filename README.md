@@ -1,6 +1,6 @@
 # Chatterbox
 
-A local web chat for devices on the same network. Accounts, sessions, and chat history use SQLite via Node.js built-in `node:sqlite`. The current server does not use the listed `mysql2` dependency. **Node.js 22.13+ required.**
+A local web chat for devices on the same network. Accounts, sessions, and chat history use SQLite via Node.js built-in `node:sqlite`. An opt-in MySQL backend is available through `mysql2`. **Node.js 22.13+ required.**
 
 ## Run it
 
@@ -124,6 +124,6 @@ Sessions expire after seven days. HTTP authentication is allowed only from loopb
 
 See `IMPLEMENTATION_REPORT.md` for historical registration integration results.
 
-## MySQL design proposal
+## Optional MySQL storage
 
-The [Phase 2 design](docs/mysql/README.md) describes the proposed MySQL 8.0 schema, ERD, and SQLite migration plan. The running application continues to use SQLite.
+SQLite is the default. The [MySQL design](docs/mysql/README.md) documents the normalized schema and ERD. The [Phase 3 setup and rehearsal guide](docs/mysql/PHASE-3.md) covers a separate development database, SQLite import, verification and rollback.

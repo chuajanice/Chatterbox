@@ -172,6 +172,7 @@ try {
   console.log('PASS: verified SQLite backup, dry-run rollback, successful separate import, missing files, repeat-import guard and preserved source checksums');
 
   await start();
+  await assert.rejects(importSqlite(options), /already has a Chatterbox writer/);
   const alice = await login('IMPORT_ALICE');
   const bob = await login('import_bob');
   const eve = await login('import_eve');

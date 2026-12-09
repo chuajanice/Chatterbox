@@ -1,6 +1,6 @@
 # Chatterbox MySQL 8.0 design proposal
 
-This design covers the behavior on `jan` after SQLite stabilization at commit `984bac3`. It is ready for review before Phase 3. The Node.js application still runs against SQLite. The proposal can run on the same Windows laptop as Chatterbox, using MySQL Community Edition and the existing uploads directory. It needs no paid hosting or new LAN infrastructure.
+This design covers the behavior on `jan` after SQLite stabilization at commit `984bac3`. The Phase 3 implementation supports this schema as an optional backend. SQLite remains the default. See the [setup and rehearsal guide](PHASE-3.md). The proposal can run on the same Windows laptop as Chatterbox, using MySQL Community Edition and the existing uploads directory. It needs no paid hosting or new LAN infrastructure.
 
 [MySQL schema](schema.sql) · [Disposable schema test](schema-smoke.sql) · [SQLite backup and recovery](../../COPY_INTO_VSCODE.md#backup-and-recovery)
 
@@ -59,11 +59,11 @@ erDiagram
 | `direct_pairs` | One ordered pair attached to a DM conversation | The pair is unique across conversations. The reverse index supports looking up either participant. |
 | `group_members` | One row per active group member, with join time when known | Composite key prevents duplicate membership. User-first index supports conversation discovery. |
 | `messages` | Conversation, client-visible ID, sender, historical sender name, message type, body, UTC timestamps and revision | Unique conversation/message ID for retries. Timeline index supports stable ordering by time and internal ID. |
-| `message_replies` | The reply message, optional target, and the sender/text quoted when it was sent | Composite foreign keys keep the reply and any known target in the same conversation. An unresolved target ID preserves the link when the source has already been trimmed. |
+| `message_replies` | The reply message, optional target, and the sender ID, display name and text quoted when it was sent | Composite foreign keys keep the reply and any known target in the same conversation. An unresolved target ID preserves the link when the source has already been trimmed. |
 | `attachments` | One attachment per file message, safe disk key, filename, MIME type, byte count and availability | Message key identifies the attachment. Unique disk key identifies the blob. |
 | `message_mentions`, `message_reads` | User/message pairs and an optional read time | Composite keys prevent duplicate entries. Unknown imported read times can stay null. |
 | `message_reactions`, `message_pins` | One row per user/message/emoji and one pin per message | Reaction key permits several emoji by one user. Pin row records who pinned it and when. |
-| `calls`, `call_participants` | Conversation, starter, media type, status and timestamps. Participant rows record known joins and departures. | Unique conversation/call ID and timeline index. Participant index supports per-user history. |
+| `calls`, `call_participants` | Conversation, starter, media type, status and timestamps. Participant rows record known joins, departures and cumulative duration. | Unique conversation/call ID and timeline index. Participant index supports per-user history. |
 | `call_messages` | Associates one call summary message with its call | Both foreign keys include the conversation ID. A call has at most one chat summary. |
 
 InnoDB enforces foreign keys and uniqueness. MySQL 8.0.16 or newer is required for enforced `CHECK` constraints. Timestamps use UTC `DATETIME(3)`, converted from SQLite epoch milliseconds by the importer. Opaque account identifiers preserve binary comparisons. Human-readable values use `utf8mb4` for Unicode input and emoji. Historical sender names and reply quotations preserve what the chat displayed at the time.

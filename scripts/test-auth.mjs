@@ -9,11 +9,15 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createAuthClient } from '../public/auth-client.js';
 
+const mysqlTest = process.env.CHATTERBOX_TEST_MYSQL === '1';
+if (mysqlTest && !process.env.CHATTERBOX_MYSQL_DATABASE?.endsWith('_ci')) {
+  throw new Error('MySQL HTTP integration tests require a disposable schema ending in _ci');
+}
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const temp = mkdtempSync(path.join(os.tmpdir(), 'chatterbox-auth-test-'));
 const dbPath = path.join(temp, 'test.sqlite');
 const uploads = path.join(temp, 'uploads');
-migrate(dbPath);
+if (!mysqlTest) migrate(dbPath);
 let server;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function getPort() {
@@ -34,7 +38,7 @@ async function startServer() {
   serverError = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, HTTPS:'0', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath, CHATTERBOX_FILES_DIR: uploads },
+    env: { ...process.env, CHATTERBOX_STORAGE: mysqlTest ? 'mysql' : 'sqlite', HTTPS:'0', STUN_PORT:'0', CHATTERBOX_HOST:'127.0.0.1', PORT: String(port), CHATTERBOX_DB_PATH: dbPath, CHATTERBOX_FILES_DIR: uploads },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (buf) => { serverError += String(buf); });
@@ -316,7 +320,21 @@ async function main() {
     aliceAbort.abort(); await aliceReader.cancel().catch(()=>{});
     assert.equal((await post('/api/signal',alice,signal)).status,409);
     streamAbort.abort();await reader.cancel().catch(()=>{});
-    const database=new DatabaseSync(dbPath);database.prepare('UPDATE user_sessions SET expires_at=0 WHERE user_id=?').run(charlie.user.id);database.close();assert.equal((await api('/api/auth/me',{cookie:charlie.cookie})).status,401);
+    if (mysqlTest) {
+      const { connectMysql } = await import('../mysql-connection.mjs');
+      const database = await connectMysql();
+      try {
+        await database.execute(`UPDATE user_sessions SET created_at = '1970-01-01 00:00:00',
+          expires_at = '1970-01-01 00:00:01' WHERE user_id = ?`, [charlie.user.id]);
+      } finally {
+        await database.end();
+      }
+    } else {
+      const database = new DatabaseSync(dbPath);
+      database.prepare('UPDATE user_sessions SET expires_at=0 WHERE user_id=?').run(charlie.user.id);
+      database.close();
+    }
+    assert.equal((await api('/api/auth/me', { cookie: charlie.cookie })).status, 401);
     console.log('PASS: malformed bodies, origin rejection, DM/group isolation, edits/deletes, reactions, receipts, pins, rooms, typing, private search, unsafe attachments, SSE authentication, call ownership, expired sessions');
     r = await api('/api/auth/login', { method: 'POST', body: { username: 'alice', password: 'wrongpassword' } });
     assert.equal(r.status, 401, 'bad password rejected');
@@ -343,6 +361,14 @@ async function main() {
     console.log('PASS: chat and attachments survive restart with private access checks and deletion');
     assert.equal((await api('/api/friends',{cookie:alice.cookie})).data.friends[0].id,bob.user.id,'friendships survive restart');
     assert.deepEqual((await auth.session()).user, alice.user, 'client session restore survives a server restart');
+    if (mysqlTest) {
+      const calls = (await api('/api/calls', { cookie: alice.cookie })).data.calls;
+      assert.ok(calls.some(entry => entry.callId === voiceId && entry.kind === 'group' && entry.endedAt),
+        'group call history survives the MySQL restart');
+      assert.ok(calls.some(entry => entry.callId === 'test-call' && entry.endedAt),
+        'direct call history survives the MySQL restart');
+    }
+
     r = await api('/api/auth/me', { cookie: alice.cookie });
     assert.equal(r.status, 200, 'session survives restart');
     r = await api('/api/auth/login', { method: 'POST', body: { username: 'alice', password: 'correct-horse-123' } });

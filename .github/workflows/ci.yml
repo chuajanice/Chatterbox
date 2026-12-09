@@ -41,13 +41,20 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
+      - name: Pin the disposable MySQL authentication key
+        env:
+          MYSQL_SERVICE: ${{ job.services.mysql.id }}
+        run: docker cp "$MYSQL_SERVICE:/var/lib/mysql/public_key.pem" "$RUNNER_TEMP/chatterbox-mysql-public.pem"
       - name: Rehearse SQLite migration and run the app against MySQL
         env:
           CHATTERBOX_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
           CHATTERBOX_MYSQL_DATABASE: chatterbox_schema_ci
           CHATTERBOX_MYSQL_USER: chatterbox_ci
           CHATTERBOX_MYSQL_PASSWORD: chatterbox-ci-user
-        run: npm run test:mysql
+        run: |
+          export CHATTERBOX_MYSQL_SERVER_PUBLIC_KEY="$RUNNER_TEMP/chatterbox-mysql-public.pem"
+          npm run test:mysql
+          CHATTERBOX_TEST_MYSQL=1 node scripts/test-auth.mjs
       - name: Restore a MySQL backup in a second disposable database
         env:
           MYSQL_SERVICE: ${{ job.services.mysql.id }}
