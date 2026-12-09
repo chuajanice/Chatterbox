@@ -103,3 +103,7 @@ Sign in and open a conversation while connected. If Wi-Fi or the server drops, k
 The browser retains the signed-in profile and up to 20 messages from each of the 30 most recently active conversations, subject to available local storage. Sign out to erase the cached view. If the session expires, sign back into the same account to deliver pending texts. Explicit logout asks before discarding them.
 
 The server assigns delivery order and checks conversation membership again when a text arrives. A retry with the same account, conversation and client message ID returns the existing message, including later edits or deletion. If history has rotated beyond the point where the text was queued and delivery cannot be confirmed, the app preserves the text with an explanation for manual review. Clearing browser site data removes pending texts.
+
+### Direct Android chat (Phase 7)
+
+Two nearby Android phones can try an independent Wi-Fi Direct text session using the [demo APK](android-direct/demo/chatterbox-direct.apk). See the [two-phone test guide](docs/PHASE-7-DIRECT.md) for pairing, expected results and test coverage.
