@@ -12,3 +12,24 @@ jobs:
           node-version: '22'
       - run: npm run check
       - run: npm test
+  mysql-schema:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: chatterbox-ci-only
+          MYSQL_DATABASE: chatterbox_schema_ci
+        options: >-
+          --health-cmd="mysqladmin ping --protocol=tcp -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the MySQL proposal in a disposable database
+        env:
+          MYSQL_SERVICE: ${{ job.services.mysql.id }}
+        run: |
+          docker exec -i "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE"' < docs/mysql/schema.sql
+          docker exec -i "$MYSQL_SERVICE" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE"' < docs/mysql/schema-smoke.sql

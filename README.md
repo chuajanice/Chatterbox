@@ -123,3 +123,7 @@ Group-call tests cover three-person signalling, private membership, CSRF, device
 Sessions expire after seven days. HTTP authentication is allowed only from loopback for development; LAN APIs require direct HTTPS. The server rejects cross-origin requests and requires a CSRF token for authenticated mutations. Message, signalling, upload and connection budgets bound resource use. Rate limits are process-local and reset on restart. Saved attachment counts and disk usage are rebuilt from the file index at startup.
 
 See `IMPLEMENTATION_REPORT.md` for historical registration integration results.
+
+## MySQL design proposal
+
+The [Phase 2 design](docs/mysql/README.md) describes the proposed MySQL 8.0 schema, ERD, and SQLite migration plan. The running application continues to use SQLite.
