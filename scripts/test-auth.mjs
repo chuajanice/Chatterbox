@@ -117,7 +117,14 @@ async function main() {
     assert.equal(session.csrfToken, alice.csrf);
     await assert.rejects(auth.submit('register', { name: 'Other Alice', username: 'ALICE', password: 'somepass890' }),
       error => error.status === 409 && /already taken/.test(error.message), 'duplicate username is shown by the auth client');
-    r = await api('/api/auth/register', { method: 'POST', body: { name: 'Bob Jones', username: 'bob', password: 'differentpass123' } });
+    const portal = await (await fetch(base + '/')).text();
+    assert.match(portal, /id="registration"/);
+    assert.doesNotMatch(portal, /id="composer"/);
+    r = await api('/api/signup', { method: 'POST', body: { name: 'Bob Jones', username: 'bob', password: 'differentpass123' } });
+    assert.equal(r.status, 201);
+    assert.equal(r.headers.get('set-cookie'), null);
+    assert.deepEqual(r.data, {ok: true});
+    r = await api('/api/auth/login', { method: 'POST', body: { username: 'bob', password: 'differentpass123' } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const bob = extractIdentity(r);
     r = await api('/api/auth/me', { cookie: alice.cookie });

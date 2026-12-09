@@ -4,10 +4,21 @@ android {
     namespace 'org.chatterbox.direct'
     compileSdk 35
     defaultConfig {
-        applicationId 'org.chatterbox.direct'
+        applicationId 'org.chatterbox.mobile'
         minSdk 23
         targetSdk 35
-        versionCode 4
-        versionName '0.4'
+        versionCode 5
+        versionName '0.5'
     }
 }
+
+// Package the maintained chat implementation once for both Android build paths.
+def accountAssets = tasks.register('prepareAccountAssets', Sync) {
+    from('../public') {
+        include 'app.js', 'mobile-screen.js', 'auth-client.js', 'offline.js', 'group-call-media.js', 'styles.css',
+                'logo.svg', 'icon-*.png', 'manifest.webmanifest'
+    }
+    into layout.buildDirectory.dir('generated/accountAssets')
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/accountAssets'))
+tasks.named('preBuild').configure { dependsOn(accountAssets) }

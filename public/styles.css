@@ -3306,3 +3306,7 @@ button.info-main:hover {
 .overlay:has(.auth-card) { overflow-y: auto; align-items: safe center; }
 .auth-card { margin: auto; max-width: 100%; }
 @media (max-width: 460px), (max-height: 650px) { .auth-card { padding: 20px; } .auth-card .card-mark { width: 40px; height: 40px; } }
+
+#connection-gate { z-index: 55; }
+dialog:has(.full-preview) { max-width: 94vw; background: var(--panel-solid); color: var(--text); border: 1px solid var(--border); border-radius: 16px; }
+.full-preview { display: block; max-width: 84vw; max-height: 72vh; object-fit: contain; margin-bottom: 10px; }

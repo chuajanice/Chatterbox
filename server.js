@@ -1756,7 +1756,7 @@ async function sessionResponse(req, res, user) {
     'Cache-Control': 'no-store',
   });
 }
-async function handleRegister(req, res) {
+async function handleRegister(req, res, website = false) {
   if (!rateLimit(req, 'register', 10, 60 * 60 * 1000)) return send(res, 429, { error: 'Too many registrations. Try again later.' });
   const { body, error } = await readBodyOrFail(req, res);
   if (error) return;
@@ -1767,6 +1767,7 @@ async function handleRegister(req, res) {
   if (!validPassword(body.password)) return send(res, 400, { error: 'Password must have 8–128 characters.' });
   try {
     const user = await registerUser(name, username, body.password);
+    if (website) return send(res, 201, { ok: true });
     await sessionResponse(req, res, user);
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY' || String(err.message).includes('UNIQUE constraint failed')) return send(res, 409, { error: 'Username is already taken.' });
@@ -1848,6 +1849,14 @@ async function requestHandler(req, res) {
     return send(res, 403, { error: 'Cross-origin requests are not allowed.' });
   }
   if (req.method === 'OPTIONS') return send(res, 405, { error: 'Cross-origin requests are not supported.' });
+  if (req.method === 'POST' && pathname === '/api/signup') return handleRegister(req, res, true);
+  if (['GET', 'HEAD'].includes(req.method) && pathname === '/download/chatterbox.apk') {
+    const body = isSea ? Buffer.from(sea.getRawAsset('chatterbox.apk')) :
+      await fs.promises.readFile(path.join(appDir, 'android-direct', 'demo', 'chatterbox-direct.apk'));
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Disposition': 'attachment; filename="Chatterbox.apk"', 'Content-Length': body.length });
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
   if (req.method === 'POST' && pathname === '/api/auth/register') return handleRegister(req, res);
   if (req.method === 'POST' && pathname === '/api/auth/login') return handleLogin(req, res);
   if (req.method === 'GET' && pathname === '/api/health') {

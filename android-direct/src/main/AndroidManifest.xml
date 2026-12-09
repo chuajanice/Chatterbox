@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
@@ -9,11 +9,25 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-    <application android:label="Chatterbox Direct" android:icon="@drawable/chatterbox" android:allowBackup="false" android:theme="@style/DirectTheme">
-        <activity android:name=".DirectActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <application android:usesCleartextTraffic="true" android:label="Chatterbox" android:icon="@drawable/chatterbox" android:allowBackup="false" android:theme="@style/DirectTheme">
+        <service android:name="org.chatterbox.direct.ScreenService" android:foregroundServiceType="mediaProjection" android:exported="false"/>
+        <activity android:name="org.chatterbox.direct.DirectActivity" android:exported="false"/>
+        <activity android:name="org.chatterbox.direct.AccountActivity" android:launchMode="singleTop" android:exported="true" android:configChanges="orientation|keyboardHidden|screenSize" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="chatterbox" android:host="open"/>
             </intent-filter>
         </activity>
     </application>

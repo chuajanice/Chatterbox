@@ -49,9 +49,9 @@ const server = http.createServer(async (req, res) => {
       const action = url.pathname.split('/').pop();
       return json(res, calls.execute(action, auth, { ...body, channel, connectionId: members.indexOf(auth) + 1 }));
     }
-    const assets = { '/fixture-client.js': 'scripts/group-call-check-client.js', '/app.js': 'public/app.js', '/auth-client.js': 'public/auth-client.js', '/group-call-media.js': 'public/group-call-media.js', '/styles.css': 'public/styles.css', '/logo.svg': 'public/logo.svg' };
+    const assets = { '/offline.js': 'public/offline.js', '/mobile-screen.js': 'public/mobile-screen.js', '/fixture-client.js': 'scripts/group-call-check-client.js', '/app.js': 'public/app.js', '/auth-client.js': 'public/auth-client.js', '/group-call-media.js': 'public/group-call-media.js', '/styles.css': 'public/styles.css', '/logo.svg': 'public/logo.svg' };
     if (url.pathname === '/') {
-      const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8').replace('<script src="/app.js" type="module"></script>', '<script src="/fixture-client.js" type="module"></script><script src="/app.js" type="module"></script>');
+      const html = fs.readFileSync(path.join(root, 'android-direct/src/main/assets/index.html'), 'utf8').replace('<script src="/app.js" type="module"></script>', '<script src="/fixture-client.js" type="module"></script><script src="/app.js" type="module"></script>');
       res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });res.end(html);return;
     }
     const asset = assets[url.pathname];

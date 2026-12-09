@@ -1,3 +1,4 @@
+import { installMobileScreen } from './mobile-screen.js';
 import { outbox, newClientId } from './offline.js';
 import { createAuthClient } from './auth-client.js';
 import { GroupCallMedia } from './group-call-media.js';
@@ -22,6 +23,9 @@ const ACCOUNT_KEY = 'chatterbox.lastAccount';
 // Authenticated cookies require the UI and API to share one origin.
 // Remote-server mode must be redesigned before enabling cross-origin clients.
 const SERVER_URL = '';
+const mobile = window.ChatterboxMobile;
+const phoneScreen = mobile ? installMobileScreen(mobile) : null;
+const accountAddress = mobile?.serverAddress() || location.origin;
 function apiUrl(path) { return path; }
 
 let MAX_NAME = 24;
@@ -411,6 +415,26 @@ function toast(text, kind) {
   }, 2600);
 }
 
+function accountGate(blocked, connecting = false) {
+  const gate = document.getElementById('connection-gate');
+  gate.hidden = !blocked;
+  gate.querySelector('h2').textContent = connecting ? 'Connecting to your account…' : 'Account chat is offline';
+  gate.querySelector('p').hidden = connecting;
+  document.getElementById('retry-account').hidden = connecting;
+  document.querySelector('.app').inert = blocked;
+}
+document.getElementById('retry-account').addEventListener('click', async () => {
+  const retry = document.getElementById('retry-account');
+  retry.disabled = true;
+  retry.textContent = 'Checking…';
+  try {
+    const data = await authClient.session();
+    if (data.user) setAuthenticated(data);
+    else { clearAccountState(); showAuth('login'); }
+  } catch (error) { toast(error.message, 'error'); }
+  finally { retry.disabled = false; retry.textContent = 'Check connection'; }
+});
+
 function setStatus(text, state) {
   els.status.textContent = text;
   els.status.className = `status ${state || ''}`.trim();
@@ -797,7 +821,18 @@ function buildFileBubble(message, conversation) {
     img.loading = 'lazy';
     img.alt = file.name;
     img.src = fileUrl(file, true);
-    img.addEventListener('click', () => window.open(fileUrl(file, true), '_blank', 'noopener'));
+    img.addEventListener('click', () => {
+      const preview = document.createElement('dialog');
+      const full = make('img','full-preview');
+      full.src = img.src;
+      full.alt = file.name;
+      const done = make('button',null,'Close preview');
+      done.onclick = () => preview.close();
+      preview.append(full, done);
+      preview.addEventListener('close', () => preview.remove(), {once:true});
+      document.body.append(preview);
+      preview.showModal();
+    });
     wrap.append(img);
   }
 
@@ -812,6 +847,10 @@ function buildFileBubble(message, conversation) {
   const download = make('a', 'file-download');
   download.href = fileUrl(file, false);
   download.download = file.name;
+  if (mobile) download.addEventListener('click', event => {
+    event.preventDefault();
+    mobile.download(download.href, file.name);
+  });
   download.innerHTML = `${ICONS.download}<span>Save</span>`;
 
   row.append(icon, meta, download);
@@ -1806,6 +1845,10 @@ function openNotificationTarget(conversation, message) {
 }
 
 function showNotification(conversation, message) {
+  if (mobile && settings.notify) {
+    mobile.notifyMessage(message.name + ' · ' + conversation.name, message.text || message.file?.name || 'New activity');
+    return;
+  }
   if (!settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
   const body = message.kind === 'file' ? `Sent a file: ${message.file?.name || ''}` : message.kind === 'call' ? callMessageTitle(message) : message.text || '';
   const title = `${message.name} · ${conversation.name}`;
@@ -1998,7 +2041,7 @@ const earlyIce = new Map();
 function configureRtc(config) {
   const port = Number(config?.stunPort);
   if (!port) return;
-  let host = location.hostname;
+  let host = new URL(accountAddress).hostname;
   if (SERVER_URL) {
     try {
       host = new URL(SERVER_URL, location.href).hostname;
@@ -2545,6 +2588,7 @@ function cleanupCall(current) {
   } catch {
     // Already closed.
   }
+  phoneScreen?.stop();
   current.screenStream?.getTracks().forEach((track) => track.stop());
   current.localStream?.getTracks().forEach((track) => track.stop());
   els.callRemoteAudio.srcObject = null;
@@ -2716,6 +2760,7 @@ async function stopScreenShare() {
   if (!current?.screenStream) return;
   const screen = current.screenStream;
   current.screenStream = null;
+  phoneScreen?.stop();
   const camera = current.localStream?.getVideoTracks()[0] || null;
   try {
     if (current.kind === 'group') await current.media?.replaceVideoTrack(camera);
@@ -2743,13 +2788,13 @@ async function toggleScreenShare() {
     await stopScreenShare();
     return;
   }
-  if (!navigator.mediaDevices?.getDisplayMedia) {
+  if (!phoneScreen && !navigator.mediaDevices?.getDisplayMedia) {
     toast('Screen sharing is not available in this browser', 'error');
     return;
   }
   const current = call;
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const stream = phoneScreen ? await phoneScreen.start() : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
     if (call !== current || current.state !== 'active') {
       stream.getTracks().forEach((track) => track.stop());
       return;
@@ -2934,7 +2979,7 @@ function connect() {
   setStatus('Connecting.', '');
   source = new EventSource(apiUrl('/events'));
 
-  source.addEventListener('open', () => setStatus(`Connected · ${location.host}`, 'connected'));
+  source.addEventListener('open', () => setStatus(`Connected · ${new URL(accountAddress).host}`, 'connected'));
 
   source.addEventListener('name-taken', (event) => {
     let taken = '';
@@ -2953,6 +2998,7 @@ function connect() {
 
   source.addEventListener('init', (event) => {
     const data = JSON.parse(event.data);
+    accountGate(false);
     connectionId = data.connectionId;
     if (call?.kind === 'group') call.connectionId = connectionId;
     if (data.config) {
@@ -3101,6 +3147,8 @@ function connect() {
   });
 
   source.addEventListener('error', () => {
+    connectionId = null;
+    if (me.id) accountGate(true);
     if(me.id) apiJson('/api/auth/me').catch(() => {});
     setStatus('Disconnected — retrying…', 'offline');
   });
@@ -3452,7 +3500,7 @@ function restoreConnectionStatus() {
   if (statusTimer) clearTimeout(statusTimer);
   statusTimer = setTimeout(() => {
     if (source && source.readyState === EventSource.OPEN) {
-      setStatus('Connected | ' + location.host, 'connected');
+      setStatus('Connected | ' + new URL(accountAddress).host, 'connected');
     }
   }, 2500);
 }
@@ -4161,12 +4209,22 @@ function syncSettingButtons() {
   els.toggleNotify.setAttribute('aria-pressed', String(settings.notify));
 }
 
+window.mobileAlertsResult = enabled => {
+  settings.notify = enabled;
+  localStorage.setItem(NOTIFY_KEY, enabled ? '1' : '0');
+  syncSettingButtons();
+  toast(enabled ? 'Message alerts enabled' : 'Enable notifications in Android settings for message alerts', enabled ? '' : 'error');
+};
 async function toggleNotifications() {
   if (settings.notify) {
     settings.notify = false;
     localStorage.setItem(NOTIFY_KEY, '0');
     syncSettingButtons();
     toast('Desktop alerts off');
+    return;
+  }
+  if (mobile) {
+    mobile.enableAlerts();
     return;
   }
   if (!('Notification' in window)) {
@@ -4186,6 +4244,14 @@ async function toggleNotifications() {
 }
 
 /* ---------- Wiring ---------- */
+
+for (const item of document.querySelectorAll('[data-export]')) {
+  item.onclick = () => {
+    const params = new URLSearchParams({channel:activeId,format:item.dataset.export});
+    mobile?.download(location.origin+'/api/export?'+params, 'Chatterbox.'+item.dataset.export);
+    closeChatMenu();
+  };
+}
 
 els.composer.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -4379,6 +4445,8 @@ function clearAccountState() {
   cacheReady = false;
   clearTimeout(cacheTimer);
   localStorage.removeItem(CACHE_KEY);
+  accountGate(false);
+  mobile?.session(false);
   if(source) { source.close(); source=null; }
   if(call) endCall('Signed out', null);
   connectionId = null;
@@ -4420,6 +4488,8 @@ function showAuth(mode = 'login') {
   passwordVisibility.setAttribute('aria-label','Show password');
   passwordVisibility.title='Show password';
   passwordVisibility.setAttribute('aria-pressed','false');
+  accountGate(false);
+  document.querySelector('.app').inert = true;
   authMode = mode;
   const registering = mode === 'register';
   els.authTitle.textContent = registering ? 'Create your Chatterbox account' : 'Log in to Chatterbox';
@@ -4465,6 +4535,8 @@ function setAuthenticated(data) {
   me.fullName = '';
   csrfToken = data.csrfToken;
   els.meName.textContent = `${me.name} (@${me.username})`;
+  mobile?.session(true);
+  accountGate(true, true);
   closeDialog(els.nameDialog);
   updateHeader(activeConversation());
   connect();
@@ -4485,6 +4557,7 @@ els.nameForm.addEventListener('submit', async (event) => {
       password: els.passwordInput.value,
     });
     setAuthenticated(result);
+    toast('Signed in successfully');
     els.nameForm.reset();
   } catch (error) {
     els.authError.textContent = error.message;
@@ -4536,7 +4609,7 @@ els.changeName.addEventListener('click', async () => {
 els.copyLink.addEventListener('click', async () => {
   const label = els.copyLink.querySelector('.label');
   try {
-    await navigator.clipboard.writeText(location.origin);
+    await navigator.clipboard.writeText(accountAddress);
     if (label) label.textContent = 'Copied!';
   } catch {
     if (label) label.textContent = location.host;
@@ -4714,7 +4787,7 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('hashchange', () => applyDeepLink());
 
-if ('serviceWorker' in navigator && !SERVER_URL) {
+if (!mobile && 'serviceWorker' in navigator && !SERVER_URL) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       // Ignore registration failures (e.g. non-secure origins on phones).
@@ -4738,7 +4811,7 @@ async function restoreLogin() {
     else {
       clearAccountState();
       showAuth('login');
-      setStatus('Log in or create an account', '');
+      setStatus('Log in with the account you created on the website', '');
     }
   } catch (error) {
     let snapshot;
@@ -4750,7 +4823,8 @@ async function restoreLogin() {
       els.meName.textContent = me.name;
       closeDialog(els.nameDialog);
       applyConversations(snapshot.conversations);
-      setStatus('Offline · texts will sync on reconnect', 'offline');
+      accountGate(true);
+      setStatus('Offline · use Paired chat or reconnect', 'offline');
       return;
     }
     showAuth('login');

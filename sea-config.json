@@ -5,6 +5,9 @@
   "useSnapshot": false,
   "useCodeCache": false,
   "assets": {
+    "join.js": "public/join.js",
+    "join.css": "public/join.css",
+    "chatterbox.apk": "android-direct/demo/chatterbox-direct.apk",
     "index.html": "public/index.html",
     "offline.js": "public/offline.js",
     "app.js": "public/app.js",

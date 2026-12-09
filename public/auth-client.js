@@ -23,7 +23,7 @@ export function createAuthClient(fetchRequest = globalThis.fetch.bind(globalThis
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      throw Object.assign(new Error(data?.error || `Chatterbox returned an error (${response.status}).`), { status: response.status });
+      throw Object.assign(new Error(data?.error || `Chatterbox returned an error (${response.status}).`), { status: response.status, offline: response.status === 503 });
     }
     if (!data || !Object.hasOwn(data, 'user') ||
         (data.user !== null && (!data.user.id || !data.csrfToken))) {

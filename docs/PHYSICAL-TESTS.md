@@ -1,4 +1,23 @@
-# Physical tests to complete after Phase 10
+# Physical tests for the improvement branch
+
+## Current account-enabled Android release
+
+Use [the v0.5 setup guide](MOBILE-SETUP.md). Record the phone models, Android and WebView versions, server address type, result and first error. The registration website is the browser entry point on this branch.
+
+| Equipment | Physical acceptance check |
+| --- | --- |
+| One phone + laptop | Register on the phone browser. Check duplicate and invalid entries; confirm registration leaves the browser signed out. Test the APK download on a fresh phone and the installed-app handoff after installation. |
+| One phone + laptop | Confirm the laptop address, sign in, send in General, upload and save a file, export chat, log out and sign in again. Switch accounts and check private history isolation. |
+| One phone + laptop | Stop the server, verify account actions lock, restart and verify they unlock. Try paired mode while disconnected; send and voice controls should become available only after a peer connects. |
+| One phone + laptop | Put the phone on cellular and the laptop on Wi-Fi. Use Tailscale for private registration and Android account chat. Disconnect the VPN and test recovery. |
+| Two Android phones | Test DMs, real-time typing/read receipts, attachments, notifications, direct voice/video, camera or microphone denial, screen-sharing consent and stop, hangup and reconnect. |
+| Multiple signed-in Android accounts | Verify private group membership, invitations, joining and leaving group calls, group screen sharing and call history. |
+| Two nearby Android phones, server stopped | After both have signed in previously, discover, pair, exchange text both ways, make/decline/end a voice call and recover after Wi-Fi drops. |
+| Laptop | Rehearse the separate SQLite backup and upload restore from the [recovery guide](PHASE-10-DEMO.md#sqlite-backup-and-recovery-on-windows). Verify account login and files from a reachable rehearsal server when testing with a phone. |
+
+## Historical jan-branch checklist
+
+The following rows describe v0.4 and earlier demos on jan. For improvement use the table above.
 
 Final checklist through Phase 10. Run these when the devices are available. Registration, sign-in and sending messages were previously confirmed by the project owner. The device and browser for those checks were unspecified. All boxes below are pending.
 
