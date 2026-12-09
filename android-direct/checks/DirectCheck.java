@@ -7,6 +7,8 @@ import java.util.concurrent.*;
 public final class DirectCheck {
     private static class Events implements PeerLink.Listener {
         final BlockingQueue<String> log = new LinkedBlockingQueue<>();
+        public void control(String action, String id) { log.add(action + " " + id); }
+        public void audio(String id, byte[] pcm) { log.add(id + " " + java.util.Arrays.toString(pcm)); }
         public void ready() { log.add("open"); }
         public void received(String text) { log.add("rx " + text); }
         public void sent(String text) { log.add("tx " + text); }
@@ -41,6 +43,17 @@ public final class DirectCheck {
                         } else {
                             if (!"open".equals(first)) throw new AssertionError("Client failed to open");
                             host.expect("open");
+                            String id = java.util.UUID.randomUUID().toString();
+                            client.control("invite", id);
+                            host.expect("invite " + id);
+                            owner.control("accept", id);
+                            guest.expect("accept " + id);
+                            client.audio(id, new byte[]{0, -1, 4, 8});
+                            host.expect(id + " [0, -1, 4, 8]");
+                            owner.audio(id, new byte[]{9, -2});
+                            guest.expect(id + " [9, -2]");
+                            owner.control("end", id);
+                            guest.expect("end " + id);
                             client.send("Kumusta 👋\nSecond line");
                             host.expect("rx Kumusta 👋\nSecond line");
                             guest.expect("tx Kumusta 👋\nSecond line");
@@ -59,6 +72,6 @@ public final class DirectCheck {
             Wire.read(new DataInputStream(new ByteArrayInputStream(bad)));
             throw new AssertionError("Oversized frame accepted");
         } catch (IOException expected) { }
-        System.out.println("PASS direct two-way text, Unicode, code rejection, disconnect, reconnect and frame limit");
+        System.out.println("PASS direct two-way text, Unicode, code rejection, disconnect, reconnect frame limit, call signaling and bidirectional PCM");
     }
 }

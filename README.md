@@ -107,3 +107,11 @@ The server assigns delivery order and checks conversation membership again when 
 ### Direct Android chat (Phase 7)
 
 Two nearby Android phones can try an independent Wi-Fi Direct text session using the [demo APK](android-direct/demo/chatterbox-direct.apk). See the [two-phone test guide](docs/PHASE-7-DIRECT.md) for pairing, expected results and test coverage.
+
+### Offline voice on Android (Phase 8)
+
+Install [Chatterbox Direct v0.2](android-direct/demo/chatterbox-direct.apk) on both phones, pair them and open direct chat. Tap **Voice call**, allow microphone access and have the other person tap **Accept**. Either phone can end the call. Keep both apps in the foreground. Voice uses 16 kHz mono PCM over the paired Wi-Fi Direct socket and requires no central server. The app ends unanswered invitations after 30 seconds and ends an active call after roughly eight seconds without incoming audio.
+
+Both phones need v0.2 because the wire protocol now distinguishes chat, call controls and audio. This demo uses a different signing key from v0.1. If Android refuses the update, uninstall the earlier **Chatterbox Direct** demo, then install v0.2. The web app and laptop data are separate from the Android demo.
+
+The local automated checks cover call transitions, stale invitations and bidirectional sample transport. Real-device checks are tracked in the [physical-test checklist](docs/PHYSICAL-TESTS.md).

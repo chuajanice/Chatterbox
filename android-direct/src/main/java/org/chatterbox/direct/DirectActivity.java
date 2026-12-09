@@ -6,6 +6,7 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.net.wifi.p2p.*;
 import android.os.*;
+import android.media.AudioManager;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.View;
@@ -25,6 +26,78 @@ public final class DirectActivity extends Activity {
     private TextView status, transcript;
     private Button open, send;
     private EditText code, message;
+
+    private Button dial, accept, hangup;
+    private TextView voiceStatus;
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private boolean foreground, connected;
+    private int permissionGeneration;
+    private String permissionCall;
+    private volatile PhoneAudio audio;
+    private volatile String mediaId = "";
+    private int previousMode;
+    private final VoiceCall voice = new VoiceCall(new VoiceCall.Events() {
+        public void signal(String action, String id) {
+            if (link != null) link.control(action, id);
+        }
+        public void changed(VoiceCall.State state, String label) {
+            timer.removeCallbacksAndMessages(null);
+            stopAudio();
+            voiceStatus.setText(label);
+            dial.setEnabled(connected && state == VoiceCall.State.IDLE);
+            accept.setVisibility(state == VoiceCall.State.INCOMING ? View.VISIBLE : View.GONE);
+            hangup.setVisibility(state == VoiceCall.State.IDLE ? View.GONE : View.VISIBLE);
+            hangup.setText(state == VoiceCall.State.INCOMING ? "Decline" : "End call");
+            if (state == VoiceCall.State.ACTIVE) startAudio();
+            else if (state != VoiceCall.State.IDLE) timer.postDelayed(() -> voice.end("Call timed out"), 30000);
+        }
+    });
+
+    private void requestVoice() {
+        if (!connected || !foreground) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissionGeneration = generation;
+            permissionCall = voice.id;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 8);
+        } else if (voice.state == VoiceCall.State.INCOMING) voice.accept();
+        else voice.dial();
+    }
+
+    private void startAudio() {
+        PeerLink peer = link;
+        String id = voice.id;
+        PhoneAudio session = new PhoneAudio();
+        mediaId = id;
+        audio = session;
+        AudioManager manager = (AudioManager)getSystemService(AUDIO_SERVICE);
+        previousMode = manager.getMode();
+        manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+        setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
+        session.start(new PhoneAudio.Events() {
+            public void captured(byte[] pcm) { if (audio == session) peer.audio(id, pcm); }
+            public void failed() {
+                runOnUiThread(() -> { if (audio == session) voice.end("Microphone or audio output unavailable"); });
+            }
+        });
+        timer.postDelayed(new Runnable() {
+            public void run() {
+                if (audio != session) return;
+                if (SystemClock.elapsedRealtime() - session.lastAudio > 8000) {
+                    voice.end("Audio connection lost");
+                } else timer.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
+    private void stopAudio() {
+        PhoneAudio session = audio;
+        audio = null;
+        mediaId = "";
+        if (session == null) return;
+        session.close();
+        ((AudioManager)getSystemService(AUDIO_SERVICE)).setMode(previousMode);
+        setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+    }
 
     private String permission() {
         return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.NEARBY_WIFI_DEVICES
@@ -79,6 +152,10 @@ public final class DirectActivity extends Activity {
                 message.setText("");
             }
         });
+        voiceStatus = label("");
+        dial = button(panel, "Voice call", v -> requestVoice());
+        accept = button(panel, "Accept", v -> requestVoice());
+        hangup = button(panel, "End call", v -> voice.end("Call ended"));
         resetLink();
         manager = (WifiP2pManager)getSystemService(WIFI_P2P_SERVICE);
         if (manager != null) channel = manager.initialize(this, getMainLooper(), () -> {
@@ -105,6 +182,15 @@ public final class DirectActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         super.onRequestPermissionsResult(request, names, results);
+        if (request == 8) {
+            if (permissionGeneration != generation || !connected || !voice.id.equals(permissionCall)) return;
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) requestVoice();
+            else {
+                voice.end("Microphone permission denied");
+                voiceStatus.setText("Allow microphone access to make or accept a voice call.");
+            }
+            return;
+        }
         if (request == 7 && permitted()) { refreshGroup(); discover(); }
         else status.setText("Discovery requires the nearby-device permission (Location on older phones).");
     }
@@ -137,6 +223,8 @@ public final class DirectActivity extends Activity {
     }
 
     private void resetLink() {
+        connected = false;
+        voice.reset("");
         generation++;
         if (link != null) link.close();
         link = null;
@@ -186,7 +274,15 @@ public final class DirectActivity extends Activity {
             private void ui(Runnable task) {
                 runOnUiThread(() -> { if (generation == current) task.run(); });
             }
-            public void ready() { ui(() -> { send.setEnabled(true); status.setText("Direct chat connected"); }); }
+            public void ready() { ui(() -> { connected = true; dial.setEnabled(true); send.setEnabled(true); status.setText("Direct chat connected"); }); }
+            public void control(String action, String id) { ui(() -> {
+                voice.receive(action, id);
+                if (!foreground && voice.state == VoiceCall.State.INCOMING) voice.end("Call declined");
+            }); }
+            public void audio(String id, byte[] pcm) {
+                PhoneAudio session = audio;
+                if (session != null && id.equals(mediaId)) session.offer(pcm);
+            }
             public void sent(String text) { ui(() -> append("You", text)); }
             public void received(String text) { ui(() -> append("Peer", text)); }
             public void ended(String reason) { ui(() -> {
@@ -219,6 +315,7 @@ public final class DirectActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        foreground = true;
         IntentFilter filter = new IntentFilter(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
         filter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
         filter.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION);
@@ -230,6 +327,8 @@ public final class DirectActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        foreground = false;
+        voice.end("Call ended when leaving the app");
         if (registered) unregisterReceiver(receiver);
         registered = false;
         super.onStop();
