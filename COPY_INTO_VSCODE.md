@@ -12,7 +12,7 @@ If both the root and legacy `scripts` copies exist, choose the database you inte
 $env:CHATTERBOX_DB_PATH = (Resolve-Path '.\chatterbox.sqlite').Path
 ```
 
-Run `npm.cmd test` for the migration, authentication, attachment restart, and group-call suites with disposable data. Run `npm.cmd run test:https` for the existing HTTPS suite, which requires OpenSSL.
+Run `npm.cmd test` for the migration, authentication, attachment restart, and group-call suites with disposable data.
 
 ## Backup and recovery
 
