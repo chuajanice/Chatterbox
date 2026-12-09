@@ -1,6 +1,6 @@
 # Physical tests to complete after Phase 10
 
-Updated through Phase 8. No hardware results are required now. Registration, sign-in and sending messages were previously confirmed by the project owner. The device and browser for those checks were unspecified. All boxes below are pending. Append Phase 9 and 10 device checks as those phases are implemented.
+Updated through Phase 9. No hardware results are required now. Registration, sign-in and sending messages were previously confirmed by the project owner. The device and browser for those checks were unspecified. All boxes below are pending. Append the final Phase 10 checks when implemented.
 
 For each run, record the date, build or commit, phone models, Android and browser versions, network setup, result and the first unexpected screen or error. Use test accounts and a disposable attachment.
 
@@ -10,7 +10,7 @@ For each run, record the date, build or commit, phone models, Android and browse
 - [ ] **Phase 4 · browser call controls.** Open General, then a direct chat. Record where the voice/video buttons appear and what the phone reports about microphone/camera availability over LAN HTTP. Record browser restrictions separately from native-call results.
 - [ ] **Phase 5 · Android usability.** Send a message in portrait with the keyboard open. Verify that the composer and send button remain reachable. If the browser offers a home-screen shortcut, launch it and check the server address and sign-in session. Record when the shortcut is unavailable.
 - [ ] **Phase 6 · offline queue.** With an authenticated tab open, disconnect Wi-Fi, queue two different texts, then reconnect. Confirm both arrive once, in order, and the queued labels disappear. Repeat with the laptop server stopped and restarted. Check previously loaded conversations while offline.
-- [ ] **Phases 7–8 · install and permissions.** Install Chatterbox Direct v0.2. Launch it, try discovery with permission denied, then enable the permission and retry. The app should remain usable. Microphone access should be requested only when placing or accepting a call.
+- [ ] **Phases 7–8 · install and permissions.** Install Chatterbox Direct v0.3. Launch it, try discovery with permission denied, then enable the permission and retry. The app should remain usable. Microphone access should be requested only when placing or accepting a call.
 
 ## Two Wi-Fi Direct-capable Android phones
 
@@ -23,6 +23,13 @@ Use the same APK version on both. Turn off mobile data, stop the laptop server a
 - [ ] **Phase 8 · real audio.** Accept a call, speak distinct phrases from both ends and verify each listener hears the other. Check volume, delay, dropouts and echo for at least one minute. Hang up, reverse caller and recipient, and repeat. Separate the phones or use headphones to avoid acoustic feedback.
 - [ ] **Phase 8 · interruption and cleanup.** During a call, disable Wi-Fi on one phone. Both should exit the call after disconnect or media timeout. Reconnect and redial. Repeat by leaving the app during a call. Verify the microphone indicator clears where supported, the audio route returns to normal and text still works after reconnection.
 
+## Different networks (deferred Phase 9 tests)
+
+- [ ] **One phone and laptop · private web chat.** Connect the laptop over Wi-Fi and the phone over cellular (or a different internet uplink), with Tailscale on both. Run the [private launcher](PHASE-9-INTERNET.md), sign in from both devices, exchange texts, upload and download a test file, and verify live updates. Record whether the route is direct or relayed.
+- [ ] **Access boundaries.** Disconnect the phone from the VPN and confirm the laptop’s private app address becomes unreachable from its separate network. Restore the VPN and confirm access returns. Stop the private server and confirm the regular LAN startup works again.
+- [ ] **Two Android phones · internet voice.** Connect each phone to a different uplink. In Internet via Tailscale mode host and join, check incorrect code handling, exchange text, then accept a voice call. Confirm audio in both directions, end, and reverse roles. Record delay and dropouts.
+- [ ] **Native reconnect.** Drop the VPN during a call, observe the timeout or disconnect on both phones, reconnect the VPN and start a fresh session. Turn off internet mode and repeat Wi-Fi Direct pairing locally.
+
 ## Later phases
 
-Phase 9 and Phase 10 are pending. Extend this checklist with their actual device and deployment requirements before the final handoff.
+Phase 10 is pending. Extend this checklist with its final device and deployment requirements before handoff.

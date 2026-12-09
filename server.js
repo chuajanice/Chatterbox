@@ -2010,6 +2010,11 @@ async function startServer() {
   restoreFileIndex();
   startStunServer();
   server.listen(PORT, HOST, () => {
+    if (HOST !== '0.0.0.0' && HOST !== '::') {
+      const hostLabel = HOST.includes(':') ? `[${HOST}]` : HOST;
+      console.log(`Chatterbox is listening on http://${hostLabel}:${PORT}`);
+      return;
+    }
     let addresses = [];
     try {
       addresses = Object.values(os.networkInterfaces())

@@ -19,7 +19,7 @@ The Android sources compiled with the API 35 SDK. Android Build Tools produced a
 
 ```sh
 mkdir -p build/check
-javac -d build/check src/main/java/org/chatterbox/direct/Wire.java src/main/java/org/chatterbox/direct/PeerLink.java checks/DirectCheck.java
+javac -d build/check src/main/java/org/chatterbox/direct/Wire.java src/main/java/org/chatterbox/direct/PeerLink.java src/main/java/org/chatterbox/direct/TailAddress.java checks/DirectCheck.java
 java -cp build/check org.chatterbox.direct.DirectCheck
 ```
 

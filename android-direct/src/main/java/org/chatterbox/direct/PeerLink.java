@@ -41,13 +41,23 @@ final class PeerLink implements Closeable {
         return next;
     }
 
+    interface SocketRoute { void bind(Socket socket) throws IOException; }
+
     void start(boolean owner, InetAddress address, int port, String code) {
+        start(owner, address, port, code, null);
+    }
+
+    void start(boolean owner, InetAddress address, int port, String code, SocketRoute vpn) {
         new Thread(() -> {
             try {
                 Socket peer;
-                if (owner) peer = track(listen(address, port).accept());
+                if (owner) {
+                    peer = track(listen(address, port).accept());
+                    if (vpn != null && !TailAddress.matches(peer.getInetAddress())) throw new IOException("Expected a private VPN peer");
+                }
                 else {
                     peer = track(new Socket());
+                    if (vpn != null) vpn.bind(peer);
                     peer.connect(new InetSocketAddress(address, port), 8000);
                 }
                 peer.setSoTimeout(15000);

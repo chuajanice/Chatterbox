@@ -5,6 +5,9 @@ import android.app.Activity;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.net.wifi.p2p.*;
+import android.net.*;
+import java.net.InetAddress;
+import java.io.IOException;
 import android.os.*;
 import android.media.AudioManager;
 import android.text.InputFilter;
@@ -99,6 +102,51 @@ public final class DirectActivity extends Activity {
         setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
     }
 
+    private boolean internetMode;
+    private LinearLayout internetPanel;
+    private Button discoverButton;
+    private EditText hostAddress;
+    private String hostDetails;
+
+    private void toggleMode(boolean enabled) {
+        if (!internetMode && channel != null && permitted() && group != null) manager.removeGroup(channel, null);
+        internetMode = enabled;
+        clearGroup();
+        internetPanel.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        discoverButton.setVisibility(enabled ? View.GONE : View.VISIBLE);
+        open.setVisibility(enabled ? View.GONE : View.VISIBLE);
+        code.setVisibility(View.VISIBLE);
+        status.setText(enabled ? "Connect Tailscale on both phones, then host or join." : "Discover nearby phones.");
+        if (!enabled) { refreshGroup(); refreshPeers(); }
+    }
+
+    private void internetLink(boolean host) {
+        if (link != null) { status.setText("Disconnect the current session first."); return; }
+        ConnectivityManager cm = (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        Network network = cm.getActiveNetwork();
+        NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+        LinkProperties props = network == null ? null : cm.getLinkProperties(network);
+        if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || props == null) {
+            status.setText("Connect the Tailscale VPN and allow Chatterbox Direct to use it."); return;
+        }
+        InetAddress local = null;
+        for (LinkAddress entry : props.getLinkAddresses()) {
+            if (TailAddress.matches(entry.getAddress())) local = entry.getAddress();
+        }
+        if (local == null) { status.setText("No Tailscale IPv4 address on the active VPN."); return; }
+        try {
+            InetAddress address = host ? local : TailAddress.parse(hostAddress.getText().toString());
+            String pin = host ? newCode() : code.getText().toString();
+            if (!pin.matches("[0-9]{6}")) { status.setText("Enter the host's six-digit pairing code."); return; }
+            hostDetails = host ? local.getHostAddress() + " · pairing code " + pin : null;
+            startLink(host, address, pin, network::bindSocket);
+        } catch (IOException error) { status.setText(error.getMessage()); }
+    }
+
+    private String newCode() {
+        return String.format(Locale.ROOT, "%06d", new SecureRandom().nextInt(1000000));
+    }
+
     private String permission() {
         return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.NEARBY_WIFI_DEVICES
                 : Manifest.permission.ACCESS_FINE_LOCATION;
@@ -125,7 +173,21 @@ public final class DirectActivity extends Activity {
         scroll.addView(panel);
         setContentView(scroll);
         status = label("Turn on Wi-Fi and Location, then discover nearby phones.");
-        button(panel, "Discover phones", v -> {
+        Switch mode = new Switch(this);
+        mode.setText("Internet via Tailscale");
+        panel.addView(mode);
+        internetPanel = new LinearLayout(this);
+        internetPanel.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(internetPanel);
+        hostAddress = new EditText(this);
+        hostAddress.setSingleLine(true);
+        hostAddress.setHint("Host phone’s Tailscale IPv4 address");
+        internetPanel.addView(hostAddress);
+        button(internetPanel, "Host internet chat", v -> internetLink(true));
+        button(internetPanel, "Join internet chat", v -> internetLink(false));
+        internetPanel.setVisibility(View.GONE);
+        mode.setOnCheckedChangeListener((view, checked) -> toggleMode(checked));
+        discoverButton = button(panel, "Discover phones", v -> {
             if (permitted()) discover();
             else requestPermissions(new String[]{permission()}, 7);
         });
@@ -160,6 +222,7 @@ public final class DirectActivity extends Activity {
         manager = (WifiP2pManager)getSystemService(WIFI_P2P_SERVICE);
         if (manager != null) channel = manager.initialize(this, getMainLooper(), () -> {
             channel = null;
+            if (internetMode) return;
             clearGroup();
             status.setText("Wi-Fi Direct stopped. Reopen the app to reconnect.");
         });
@@ -208,8 +271,9 @@ public final class DirectActivity extends Activity {
     }
 
     private void refreshPeers() {
-        if (channel == null || !permitted()) return;
+        if (internetMode || channel == null || !permitted()) return;
         manager.requestPeers(channel, list -> {
+            if (internetMode) return;
             peers.removeAllViews();
             if (group != null) return;
             for (WifiP2pDevice peer : list.getDeviceList()) {
@@ -243,8 +307,9 @@ public final class DirectActivity extends Activity {
     }
 
     private void refreshGroup() {
-        if (channel == null || !permitted()) return;
+        if (internetMode || channel == null || !permitted()) return;
         manager.requestConnectionInfo(channel, info -> {
+            if (internetMode) return;
             if (!info.groupFormed || info.groupOwnerAddress == null) {
                 if (group != null) { clearGroup(); status.setText("Disconnected. Discover phones to pair again."); }
                 return;
@@ -257,7 +322,7 @@ public final class DirectActivity extends Activity {
             open.setEnabled(true);
             code.setVisibility(info.isGroupOwner ? View.GONE : View.VISIBLE);
             if (info.isGroupOwner) {
-                ownerCode = String.format(Locale.ROOT, "%06d", new SecureRandom().nextInt(1000000));
+                ownerCode = newCode();
                 status.setText("Tap Open direct chat first, then share code " + ownerCode + " with the other phone.");
             } else status.setText("Enter the code shown on the group owner's phone, then open direct chat.");
         });
@@ -267,9 +332,13 @@ public final class DirectActivity extends Activity {
         if (group == null || link != null) return;
         String pin = group.isGroupOwner ? ownerCode : code.getText().toString();
         if (!pin.matches("[0-9]{6}")) { status.setText("Enter the six-digit pairing code."); return; }
+        startLink(group.isGroupOwner, group.groupOwnerAddress, pin, null);
+    }
+
+    private void startLink(boolean host, InetAddress address, String pin, PeerLink.SocketRoute route) {
         int current = ++generation;
         open.setEnabled(false);
-        status.setText(group.isGroupOwner ? "Waiting for the other phone. Pairing code " + pin : "Connecting…");
+        status.setText(host ? "Waiting for the other phone · " + (route == null ? "Pairing code " + pin : hostDetails) : "Connecting…");
         link = new PeerLink(new PeerLink.Listener() {
             private void ui(Runnable task) {
                 runOnUiThread(() -> { if (generation == current) task.run(); });
@@ -291,7 +360,7 @@ public final class DirectActivity extends Activity {
                         + (ownerCode == null ? "" : " Pairing code " + ownerCode));
             }); }
         });
-        link.start(group.isGroupOwner, group.groupOwnerAddress, 39841, pin);
+        link.start(host, address, 39841, pin, route);
     }
 
     private void append(String sender, String text) {
@@ -301,6 +370,7 @@ public final class DirectActivity extends Activity {
 
     private void leave() {
         clearGroup();
+        if (internetMode) { status.setText("Disconnected"); return; }
         if (channel == null || !permitted()) return;
         manager.cancelConnect(channel, null);
         manager.removeGroup(channel, action("Disconnected"));
@@ -336,7 +406,7 @@ public final class DirectActivity extends Activity {
 
     @Override protected void onDestroy() {
         resetLink();
-        if (channel != null && isFinishing() && permitted()) manager.removeGroup(channel, null);
+        if (channel != null && !internetMode && isFinishing() && permitted()) manager.removeGroup(channel, null);
         if (Build.VERSION.SDK_INT >= 27 && channel != null) channel.close();
         super.onDestroy();
     }

@@ -20,6 +20,12 @@ public final class DirectCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        for (String valid : new String[]{"100.64.0.1", "100.127.255.255"})
+            if (!TailAddress.parse(valid).getHostAddress().equals(valid)) throw new AssertionError(valid);
+        for (String invalid : new String[]{"0.0.0.0", "127.0.0.1", "100.63.255.255", "100.128.0.1", "host", "100.64.0.256"}) {
+            try { TailAddress.parse(invalid); throw new AssertionError(invalid); }
+            catch (UnknownHostException expected) { }
+        }
         InetAddress loopback = InetAddress.getLoopbackAddress();
         int port;
         try (ServerSocket probe = new ServerSocket(0, 1, loopback)) { port = probe.getLocalPort(); }
@@ -31,7 +37,8 @@ public final class DirectCheck {
                 for (int attempt = 0; ; attempt++) {
                     Events guest = new Events();
                     try (PeerLink client = new PeerLink(guest)) {
-                        client.start(false, loopback, port, wrongCode ? "000000" : "123456");
+                        client.start(false, loopback, port, wrongCode ? "000000" : "123456",
+                                socket -> socket.bind(new InetSocketAddress(loopback, 0)));
                         String first = guest.log.poll(5, TimeUnit.SECONDS);
                         if ("closed".equals(first) && host.log.isEmpty() && attempt < 5) {
                             Thread.sleep(50);

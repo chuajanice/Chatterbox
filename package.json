@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
+    "start:private": "node scripts/start-private.mjs",
     "check": "node --check server.js && node --check auth-db.mjs && node --check db-migrations.mjs && node --check public/app.js && node --check sqlite-store.mjs && node --check mysql-connection.mjs && node --check mysql-store.mjs && node --check mysql-chat-state.mjs && node --check scripts/import-sqlite-to-mysql.mjs",
     "test": "node scripts/test-migration.mjs && node scripts/test-auth.mjs && node scripts/test-group-calls.mjs",
     "db:backup": "node scripts/backup-db.mjs",
